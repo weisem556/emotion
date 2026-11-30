@@ -8,6 +8,14 @@
   "use strict";
 
   function apiBase() { return global.__API_BASE || ""; }
+  function backendEnabled() {
+    try {
+      var p = new URLSearchParams(location.search);
+      return p.get("dev") === "1" || /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
+    } catch (e) {
+      return false;
+    }
+  }
   function $(s, r) { return (r || document).querySelector(s); }
   function esc(v) { return String(v == null ? "" : v).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); }
   function toast(msg, type) {
@@ -17,6 +25,7 @@
   }
 
   function loadKnowledge() {
+    if (!backendEnabled()) { render(); return; }
     fetch(apiBase() + "/api/knowledge", { cache: "no-store" })
       .then(function (r) { return r.ok ? r.json() : []; })
       .then(function (list) { if (Array.isArray(list)) { global.__extraKnowledge = list; render(); } })
@@ -41,6 +50,10 @@
     url = String(url || "").trim();
     var status = document.getElementById("kbStatus");
     var btn = document.getElementById("kbLearn");
+    if (!backendEnabled()) {
+      toast("知识链接仅支持本地开发模式：node emotion/server.js 后使用 ?dev=1", "err");
+      return;
+    }
     if (!/^https?:\/\//i.test(url)) { toast("请贴一个 http(s) 链接", "err"); return; }
     if (btn) { btn.disabled = true; btn.textContent = "学习中…"; }
     if (status) { status.textContent = "正在抓取正文并蒸馏，可能需要十几秒…"; status.className = "mode-hint"; }
@@ -72,6 +85,12 @@
     if (btn) btn.addEventListener("click", function () { learn((document.getElementById("kbUrl") || {}).value || ""); });
     var inp = document.getElementById("kbUrl");
     if (inp) inp.addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); learn(inp.value || ""); } });
+    if (!backendEnabled()) {
+      if (btn) { btn.disabled = true; btn.textContent = "需本地后端"; }
+      var status = document.getElementById("kbStatus");
+      if (status) status.textContent = "知识链接需本地运行：node emotion/server.js，再访问 ?dev=1。";
+      return;
+    }
     loadKnowledge();
   }
 
