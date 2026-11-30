@@ -1,0 +1,311 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>心语 Companion · 有温度的情感陪伴</title>
+<meta name="description" content="会读懂情绪、会在合适时机追问、说话有温度的情感陪伴助手，内置 100 位心理学专家视角与女娲式人物蒸馏。" />
+<link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+<div class="ambient" aria-hidden="true"></div>
+<div class="grain" aria-hidden="true"></div>
+
+<div class="shell">
+  <aside class="rail">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true"><span class="bm-heart"></span></div>
+      <div class="brand-text">
+        <strong>心语</strong>
+        <span>COMPANION</span>
+      </div>
+    </div>
+
+    <nav class="nav" aria-label="主导航">
+      <button class="nav-item active" data-view="chat">
+        <span class="nav-idx">01</span><span class="nav-label">陪伴对谈</span>
+      </button>
+      <button class="nav-item" data-view="experts">
+        <span class="nav-idx">02</span><span class="nav-label">专家库</span>
+      </button>
+      <button class="nav-item" data-view="distill">
+        <span class="nav-idx">03</span><span class="nav-label">女娲蒸馏</span>
+      </button>
+      <button class="nav-item" data-view="history">
+        <span class="nav-idx">04</span><span class="nav-label">会话回看</span>
+      </button>
+    </nav>
+
+    <div class="rail-foot">
+      <button class="btn ghost full" id="btnVoice">语音与音色</button>
+      <button class="btn ghost full" id="btnSettings">AI 接口配置</button>
+      <div class="rail-mini">
+        <button class="linkbtn" id="btnExport">导出数据</button>
+        <button class="linkbtn" id="btnImport">导入</button>
+        <input type="file" id="fileImport" accept="application/json,.json" hidden />
+      </div>
+      <p class="rail-hint" id="railHint">本地共情模式 · 无需 Key</p>
+    </div>
+  </aside>
+
+  <main class="main">
+    <header class="topbar">
+      <div class="topbar-title">
+        <h1 id="viewTitle">陪伴对谈</h1>
+        <p id="viewSub">说点什么吧。它会读懂你的情绪，在该深入的时候轻轻问你一句。</p>
+      </div>
+      <div class="topbar-actions">
+        <span class="pill" id="aiStatus"><i></i>本地共情</span>
+        <button class="btn ghost" id="btnNewChat">开启新对话</button>
+      </div>
+    </header>
+
+    <div class="views">
+      <!-- ============ 01 陪伴对谈 ============ -->
+      <section class="view" id="view-chat">
+        <div class="chat-grid">
+          <div class="card chat-main">
+            <div class="chat-head">
+              <div class="chat-head-left">
+                <span class="eyebrow">CONVERSATION</span>
+                <div class="chat-expert" id="chatExpertChip">
+                  <span class="ce-av" id="chatExpertAv">心</span>
+                  <span class="ce-name" id="chatExpertName">通用陪伴</span>
+                  <button class="linkbtn" id="btnPickExpert">切换视角</button>
+                </div>
+              </div>
+              <span class="chip" id="chatTurnChip">0 轮</span>
+            </div>
+
+            <div class="chat-stream" id="chatStream">
+              <div class="chat-empty" id="chatEmpty">
+                <div class="ce-glyph" aria-hidden="true"><span></span></div>
+                <h3>我在这里，慢慢说就好</h3>
+                <p>你可以聊聊此刻的心情、卡住的事，或者只是想找个人说说话。<br/>我会先听，再在合适的时候，陪你往下想一层。</p>
+                <div class="starters" id="chatStarters">
+                  <button data-starter="我最近总是睡不好，脑子里停不下来" class="starter">最近总睡不好，脑子停不下来</button>
+                  <button data-starter="工作上被否定了，觉得自己很没用" class="starter">被否定后，觉得自己很没用</button>
+                  <button data-starter="和家里人又吵了一架，心里很堵" class="starter">和家人吵架，心里很堵</button>
+                  <button data-starter="说不上来，就是有点空，有点累" class="starter">说不上来，就是又空又累</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="composer" id="composer">
+              <textarea id="chatInput" rows="1" placeholder="此刻的你，想说点什么…（Enter 发送，Shift+Enter 换行）"></textarea>
+              <div class="composer-actions">
+                <button class="iconbtn-mic" id="btnMic" title="语音输入" aria-label="语音输入">
+                  <span class="mic-dot"></span>
+                </button>
+                <button class="btn primary" id="btnSend"><span class="btn-label">发送</span><span class="spinner" aria-hidden="true"></span></button>
+              </div>
+            </div>
+            <p class="mode-hint" id="chatHint">本地共情模式：完全离线，不联网也能安心说。</p>
+          </div>
+
+          <aside class="chat-side">
+            <div class="card emo-card">
+              <div class="card-head compact">
+                <div><span class="eyebrow">EMOTION / 情绪雷达</span><h2>此刻的感受</h2></div>
+                <span class="emo-dot" id="emoDot" style="background:var(--muted)"></span>
+              </div>
+              <div id="emoEmpty" class="emo-empty">
+                你说第一句话后，这里会实时呈现出情绪的温度、强度与走向。
+              </div>
+              <div id="emoPanel" hidden>
+                <div class="emo-title">
+                  <strong id="emoLabel">平静</strong>
+                  <span id="emoTag" class="emo-tag">强度 0</span>
+                </div>
+                <div class="emo-bar-row"><label>效价</label><div class="track"><span id="emoValenceFill"></span></div></div>
+                <div class="emo-bar-row"><label>唤醒</label><div class="track arousal"><span id="emoArousalFill"></span></div></div>
+                <div class="emo-bar-row"><label>强度</label><div class="track intensity"><span id="emoIntensityFill"></span></div></div>
+                <div class="emo-themes" id="emoThemes"></div>
+                <div class="emo-trend">
+                  <div class="emo-trend-head"><span>情绪走向</span><b id="emoTrendText">—</b></div>
+                  <svg id="emoTrendSvg" viewBox="0 0 240 56" preserveAspectRatio="none"></svg>
+                </div>
+                <p class="emo-note" id="emoNote"></p>
+              </div>
+            </div>
+
+            <div class="card side-expert">
+              <span class="eyebrow">PERSPECTIVE / 当前视角</span>
+              <div class="se-body">
+                <div class="se-av" id="sideExpertAv">心</div>
+                <div>
+                  <strong id="sideExpertName">通用陪伴</strong>
+                  <p id="sideExpertLine">以倾听与共情为主，不预设流派。</p>
+                </div>
+              </div>
+              <button class="btn quiet full" id="btnChangeExpert">从专家库换一个视角</button>
+            </div>
+
+            <div class="card side-tip">
+              <span class="eyebrow">NOTE</span>
+              <p>我不是医生，也不做诊断。如果你正处在强烈的痛苦里，请一定联系信任的人，或拨打心理援助热线 <b>12356</b>。</p>
+            </div>
+          </aside>
+        </div>
+      </section>
+
+      <!-- ============ 02 专家库 ============ -->
+      <section class="view" id="view-experts" hidden>
+        <div class="experts-toolbar">
+          <div class="search-wrap">
+            <input id="expertSearch" type="search" placeholder="搜名字、流派或关键词，如 依恋、羞耻、正念" />
+          </div>
+          <div class="school-filters" id="schoolFilters"></div>
+        </div>
+        <div class="experts-meta">
+          <span id="expertCount">共 100 位</span>
+          <span class="experts-note">内置专家均「基于其公开理论提炼」，用于借用视角与提问方式，不代表本人言论。</span>
+        </div>
+        <div class="expert-grid" id="expertGrid"></div>
+        <div class="empty-inline" id="expertEmpty" hidden>没有匹配的专家，换个关键词试试。</div>
+      </section>
+
+      <!-- ============ 03 女娲蒸馏 ============ -->
+      <section class="view" id="view-distill" hidden>
+        <div class="distill-grid">
+          <div class="card" id="distillFormCard">
+            <div class="card-head">
+              <div><span class="eyebrow">NUWA / 女娲</span><h2>把一个人蒸馏成陪伴视角</h2></div>
+              <span class="chip" id="corpusChip">0 字</span>
+            </div>
+            <p class="distill-lead">把某个你欣赏的人（咨询师、作者、博主、长辈）的真实语料喂进来，提炼 TA 安慰和提问的方式，之后可以用 TA 的视角陪你对话。</p>
+            <div class="field-row">
+              <label class="field"><span class="field-label">人物名称 <em>必填</em></span><input id="dName" type="text" placeholder="如 我的一位老师 / 某作者" /></label>
+              <label class="field"><span class="field-label">身份 / 流派</span><input id="dIdentity" type="text" placeholder="如 人本取向咨询师" /></label>
+            </div>
+            <div class="field-row">
+              <label class="field"><span class="field-label">蒸馏强度</span>
+                <select id="dDepth">
+                  <option value="standard">标准（2–3 个心智模型）</option>
+                  <option value="deep">深度（更多提问与反模式）</option>
+                </select>
+              </label>
+              <label class="field"><span class="field-label">适合场景（可选）</span><input id="dBestFor" type="text" placeholder="如 焦虑、亲密关系" /></label>
+            </div>
+            <label class="field"><span class="field-label">语料 <em>必填</em></span>
+              <textarea id="dCorpus" rows="10" placeholder="把这个人的文章、访谈、回复、讲课内容粘进来，用空行分隔。建议 800 字以上，蒸馏会更准。"></textarea>
+            </label>
+            <div class="composer-foot">
+              <button class="btn primary" id="btnDistill"><span class="btn-label">开始蒸馏</span><span class="spinner" aria-hidden="true"></span></button>
+              <button class="btn quiet" id="btnGoExperts">看看专家库</button>
+            </div>
+            <p class="mode-hint" id="distillHint">蒸馏需要 AI 接口。没配置时，也可以直接在专家库挑一个内置视角。</p>
+          </div>
+
+          <div class="card distill-result" id="distillResultCard" hidden></div>
+        </div>
+      </section>
+
+      <!-- ============ 04 会话回看 ============ -->
+      <section class="view" id="view-history" hidden>
+        <div class="history-grid">
+          <div class="card session-list-card">
+            <div class="card-head compact">
+              <div><span class="eyebrow">SESSIONS</span><h2>对话记录</h2></div>
+              <button class="btn ghost" id="btnNewSession">新对话</button>
+            </div>
+            <div id="sessionList" class="session-list"></div>
+            <div class="empty-inline" id="sessionEmpty">还没有对话。去「陪伴对谈」聊一次，这里会留下记录。</div>
+            <p class="mode-hint">所有记录只保存在这台设备的浏览器里，不上传。</p>
+          </div>
+          <div class="card session-detail" id="sessionDetail">
+            <div class="detail-empty"><h3>选择左侧的一段对话</h3><p>回看当时的情绪走向，以及你走过了哪些心情。</p></div>
+          </div>
+        </div>
+      </section>
+    </div>
+  </main>
+</div>
+
+<!-- ============ AI 接口设置 ============ -->
+<div class="modal" id="settingsModal" hidden>
+  <div class="modal-mask" data-close="1"></div>
+  <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="setTitle">
+    <div class="modal-head">
+      <div><span class="eyebrow">CONFIG</span><h2 id="setTitle">接上大模型</h2></div>
+      <button class="iconbtn" data-close="1" aria-label="关闭">×</button>
+    </div>
+    <p class="modal-note">接上任意 OpenAI 兼容接口后，对话会更自然、追问更贴合。Key 只存在这台设备的浏览器里，不会上传。浏览器直连可能被跨域拦截，失败时自动回退本地共情模式。</p>
+    <label class="field"><span class="field-label">服务商预设</span>
+      <select id="setProvider">
+        <option value="deepseek">DeepSeek</option>
+        <option value="moonshot">Moonshot (Kimi)</option>
+        <option value="qwen">通义千问（兼容模式）</option>
+        <option value="openai">OpenAI</option>
+        <option value="custom">自定义</option>
+      </select>
+    </label>
+    <label class="field"><span class="field-label">Base URL</span><input id="setBaseUrl" type="text" placeholder="https://api.deepseek.com/v1" /></label>
+    <div class="field-row">
+      <label class="field"><span class="field-label">模型</span><input id="setModel" type="text" placeholder="deepseek-chat" /></label>
+      <label class="field"><span class="field-label">API Key</span><input id="setKey" type="password" placeholder="sk-..." autocomplete="off" /></label>
+    </div>
+    <label class="checkline"><input id="setPersist" type="checkbox" checked /><span>在这台设备上记住 Key（关闭则仅本次会话有效）</span></label>
+    <div class="modal-foot">
+      <button class="btn quiet" id="btnTestAI">测试连接</button>
+      <button class="btn primary" id="btnSaveSettings">保存</button>
+    </div>
+    <p class="modal-status" id="testStatus"></p>
+  </div>
+</div>
+
+<!-- ============ 语音设置 ============ -->
+<div class="modal" id="voiceModal" hidden>
+  <div class="modal-mask" data-vclose="1"></div>
+  <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="voiceTitle">
+    <div class="modal-head">
+      <div><span class="eyebrow">VOICE</span><h2 id="voiceTitle">语音与音色</h2></div>
+      <button class="iconbtn" data-vclose="1" aria-label="关闭">×</button>
+    </div>
+    <p class="modal-note">用系统语音把回复念出来，让声音代替文字。音色取决于你的设备与浏览器，离线也能用。</p>
+    <label class="field"><span class="field-label">音色</span><select id="voiceSelect"></select></label>
+    <p class="mode-hint" id="voiceEmptyHint" hidden>当前浏览器没有检测到中文音色。可尝试 Chrome / Edge，或在系统里安装中文语音包。</p>
+    <label class="field"><span class="field-label">语速 <b id="voiceRateVal">1.0×</b></span><input id="voiceRate" type="range" min="0.6" max="1.5" step="0.05" /></label>
+    <label class="field"><span class="field-label">音调 <b id="voicePitchVal">1.0</b></span><input id="voicePitch" type="range" min="0.6" max="1.6" step="0.05" /></label>
+    <label class="checkline"><input id="voiceAuto" type="checkbox" /><span>助手回复后自动朗读</span></label>
+    <div class="modal-foot">
+      <button class="btn quiet" id="btnStopVoice">停止朗读</button>
+      <button class="btn quiet" id="btnVoiceTest">试听</button>
+      <button class="btn primary" id="btnSaveVoice">保存</button>
+    </div>
+  </div>
+</div>
+
+<!-- ============ 危机支持 ============ -->
+<div class="modal" id="crisisModal" hidden>
+  <div class="modal-mask" data-cclose="1"></div>
+  <div class="modal-card crisis-card" role="dialog" aria-modal="true" aria-labelledby="crisisTitle">
+    <div class="modal-head">
+      <div><span class="eyebrow">CARE / 请照顾好自己</span><h2 id="crisisTitle">你很重要，别一个人扛</h2></div>
+      <button class="iconbtn" data-cclose="1" aria-label="关闭">×</button>
+    </div>
+    <p class="crisis-lead">我听到你现在非常痛苦，很谢谢你愿意说出来。此刻的你值得被好好接住——如果可以，请试着联系下面任意一个渠道，让真实的人陪着你。</p>
+    <div class="hotlines">
+      <a class="hotline" href="tel:12356"><b>12356</b><span>全国心理援助热线（24 小时）</span></a>
+      <a class="hotline" href="tel:01082951332"><b>010-82951332</b><span>北京心理危机研究与干预中心</span></a>
+      <a class="hotline" href="tel:4001619995"><b>400-161-9995</b><span>希望 24 热线</span></a>
+      <a class="hotline danger" href="tel:120"><b>120 / 110</b><span>如有立即的生命危险，请立刻拨打</span></a>
+    </div>
+    <p class="crisis-foot">你也可以现在就告诉身边一个信任的人：「我现在很不好，需要你陪着我。」</p>
+    <div class="modal-foot">
+      <button class="btn primary" id="btnCrisisContinue">我想继续和你聊聊</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script src="experts-core.js"></script>
+<script src="experts-01.js"></script>
+<script src="experts-02.js"></script>
+<script src="experts-03.js"></script>
+<script src="experts-04.js"></script>
+<script src="engine.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

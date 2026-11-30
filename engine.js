@@ -1,0 +1,644 @@
+/* ============================================================
+   心语 Companion · 引擎层（纯逻辑，不碰 DOM，便于 Node 单测）
+   - 中文情感分析（情绪 / 效价 / 唤醒度 / 强度 / 风险 / 主题）
+   - 有温度的本地回应与「必要时提问」
+   - AI 对话（OpenAI 兼容，失败回退本地）
+   - 女娲式人物蒸馏（心理陪伴版）
+   ============================================================ */
+
+(function (global) {
+  "use strict";
+
+  /* ---------------- 基础工具 ---------------- */
+
+  function clamp(n, a, b) {
+    return Math.min(b, Math.max(a, n));
+  }
+
+  function toNum(v, d) {
+    var n = parseFloat(v);
+    return isFinite(n) ? n : d || 0;
+  }
+
+  function round1(n) {
+    return Math.round(n * 10) / 10;
+  }
+
+  function parseJsonLoose(text) {
+    var t = String(text || "").trim();
+    t = t.replace(/^```(?:json)?/i, "").replace(/```$/, "").trim();
+    var start = t.indexOf("{");
+    var end = t.lastIndexOf("}");
+    if (start === -1 || end === -1 || end <= start) throw new Error("模型没有返回 JSON");
+    return JSON.parse(t.slice(start, end + 1));
+  }
+
+  /* ---------------- 情感词典 ---------------- */
+
+  var LEX = {
+    anxiety: {
+      label: "焦虑", valence: -0.6, arousal: 0.82,
+      words: ["焦虑", "紧张", "担心", "不安", "慌", "压力大", "压力", "怕", "睡不着", "心慌", "忐忑", "焦躁", "烦躁", "不安稳", "惴惴", "揪心", "内耗", "胡思乱想", "失眠"]
+    },
+    sadness: {
+      label: "悲伤", valence: -0.82, arousal: 0.3,
+      words: ["难过", "伤心", "想哭", "哭", "失落", "委屈", "沮丧", "低落", "心痛", "绝望", "无助", "难受", "心里堵", "丧", "emo", "崩溃", "心碎", "失望", "压抑", "憋屈", "不开心", "高兴不起来", "没意思", "提不起劲"]
+    },
+    anger: {
+      label: "愤怒", valence: -0.6, arousal: 0.86,
+      words: ["生气", "愤怒", "气死", "火大", "恼火", "讨厌", "恨", "不公平", "抓狂", "烦死", "受不了", "想骂", "憋火", "气愤", "窝火"]
+    },
+    fear: {
+      label: "恐惧", valence: -0.72, arousal: 0.85,
+      words: ["恐惧", "害怕", "吓", "恐慌", "惊恐", "不敢", "危险", "发怵", "畏惧", "心惊"]
+    },
+    shame: {
+      label: "羞耻", valence: -0.7, arousal: 0.5,
+      words: ["丢人", "羞耻", "自卑", "没用", "不配", "丢脸", "自责", "内疚", "失败", "废物", "讨厌自己", "我不够好", "配不上", "很失败", "看不起自己"]
+    },
+    loneliness: {
+      label: "孤独", valence: -0.62, arousal: 0.36,
+      words: ["孤独", "孤单", "一个人", "没人", "被抛弃", "疏远", "被孤立", "没人懂", "不被理解", "没人理", "独来独往", "没人陪"]
+    },
+    fatigue: {
+      label: "疲惫", valence: -0.4, arousal: 0.2,
+      words: ["累", "疲惫", "没力气", "撑不住", "倦", "耗竭", "心累", "不想动", "麻木", "空了", "精疲力尽", "扛不住", "好累", "累垮"]
+    },
+    joy: {
+      label: "喜悦", valence: 0.82, arousal: 0.7,
+      words: ["开心", "高兴", "快乐", "兴奋", "好棒", "太好了", "满足", "幸福", "喜欢", "欣慰", "踏实", "舒服", "放松", "感激", "感动", "成就", "值得", "被爱"]
+    },
+    calm: {
+      label: "平静", valence: 0.25, arousal: 0.25,
+      words: ["平静", "还好", "一般", "普通", "稳定", "安静", "没事", "平淡", "习惯了", "无所谓"]
+    },
+    hope: {
+      label: "希望", valence: 0.6, arousal: 0.52,
+      words: ["希望", "想试试", "期待", "有动力", "想改变", "会好的", "加油", "盼着", "想努力", "想变好", "相信", "重新开始"]
+    }
+  };
+
+  var NEGATORS = ["不", "没", "无", "别", "未", "并不", "从不"];
+
+  /* 风险信号：自杀 / 自伤 / 危机（心理咨询类应用必须识别并给求助指引） */
+  var RISK_HIGH = [
+    "自杀", "不想活", "活不下去", "结束生命", "死了算了", "轻生", "想死", "去死",
+    "自我了断", "割腕", "跳楼", "自残", "伤害自己", "不如死", "一了百了", "结束自己"
+  ];
+  var RISK_MID = [
+    "活着没意思", "活着没意义", "没人在乎", "不如消失", "撑不下去", "没有意义",
+    "我完了", "没人会想我", "消失算了", "熬不下去", "活得好累"
+  ];
+
+  var THEME_RULES = [
+    { key: "工作", words: ["工作", "上班", "同事", "老板", "领导", "加班", "开会", "绩效", "KPI", "离职", "面试", "升职", "裁员"] },
+    { key: "亲密关系", words: ["男朋友", "女朋友", "男友", "女友", "老公", "老婆", "伴侣", "恋爱", "分手", "婚姻", "对象", "喜欢的人", "暗恋", "离婚", "冷暴力"] },
+    { key: "家庭", words: ["爸", "妈", "父母", "家里", "儿子", "女儿", "孩子", "原生家庭", "婆婆", "公公", "兄弟姐妹", "亲人"] },
+    { key: "学业", words: ["考试", "学习", "论文", "毕业", "成绩", "考研", "期末", "作业", "同学", "保研", "绩点"] },
+    { key: "人生意义", words: ["未来", "人生", "意义", "活着", "迷茫", "方向", "目标", "理想", "自我价值"] },
+    { key: "经济", words: ["钱", "工资", "穷", "房贷", "欠债", "存款", "经济", "花销", "还贷"] },
+    { key: "自我", words: ["自己", "自我", "性格", "自卑", "自信", "价值", "我是谁", "改变自己"] },
+    { key: "健康", words: ["身体", "生病", "健康", "睡眠", "头疼", "医院", "生病", "疼"] }
+  ];
+
+  function countOccur(text, word) {
+    var n = 0;
+    var idx = 0;
+    while (word && (idx = text.indexOf(word, idx)) !== -1) {
+      n++;
+      idx += word.length;
+    }
+    return n;
+  }
+
+  function hasNegationBefore(text, pos) {
+    var win = text.slice(Math.max(0, pos - 2), pos);
+    return NEGATORS.some(function (n) { return win.indexOf(n) !== -1; });
+  }
+
+  /* ---------------- 情感分析 ---------------- */
+
+  function analyzeEmotion(text) {
+    var t = String(text || "");
+    var clean = t.replace(/\s/g, "");
+    var len = clean.length;
+
+    var scores = {};
+    var rawHits = {};
+    var totalWeight = 0;
+
+    Object.keys(LEX).forEach(function (key) {
+      var category = LEX[key];
+      var w = 0;
+      var hits = [];
+      category.words.forEach(function (word) {
+        var c = countOccur(t, word);
+        if (!c) return;
+        var negated = false;
+        var searchPos = 0;
+        var p = t.indexOf(word, searchPos);
+        while (p !== -1) {
+          if (hasNegationBefore(t, p)) negated = true;
+          p = t.indexOf(word, p + word.length);
+        }
+        if (negated) {
+          if (key === "joy" || key === "hope" || key === "calm") {
+            w += c * 0.6;
+            hits.push("否定·" + word);
+          } else {
+            w += c * 0.3;
+            hits.push("缓解·" + word);
+          }
+        } else {
+          w += c * 1;
+          hits.push(word);
+        }
+      });
+      scores[key] = w;
+      if (w > 0) {
+        rawHits[key] = hits;
+        totalWeight += w;
+      }
+    });
+
+    /* 主导情绪 */
+    var dominant = "neutral";
+    var best = 0;
+    Object.keys(scores).forEach(function (k) {
+      var s = scores[k];
+      if (s > best) { best = s; dominant = k; }
+    });
+
+    /* 情绪混合：正负并存时记录 */
+    var posScore = (scores.joy || 0) + (scores.hope || 0) + (scores.calm || 0);
+    var negScore = (scores.anxiety || 0) + (scores.sadness || 0) + (scores.anger || 0) +
+      (scores.fear || 0) + (scores.shame || 0) + (scores.loneliness || 0) + (scores.fatigue || 0);
+    var mixed = posScore > 0 && negScore > 0;
+
+    /* 效价 */
+    var vw = 0;
+    var vsum = 0;
+    Object.keys(scores).forEach(function (k) {
+      var s = scores[k];
+      if (s > 0) {
+        vw += s;
+        vsum += s * LEX[k].valence;
+      }
+    });
+    var valence = vw > 0 ? clamp(vsum / vw, -1, 1) : 0;
+
+    /* 唤醒度 */
+    var arousal = dominant !== "neutral" ? LEX[dominant].arousal : 0.3;
+
+    /* 强度：命中密度 + 标点 + 长度微调 */
+    var punct = (t.match(/[!！]{1,}/g) || []).length * 6 + (t.match(/[?？]{1,}/g) || []).length * 2;
+    var repeat = (t.match(/(.)\1{2,}/g) || []).length * 5;
+    var intensity = clamp(Math.round(totalWeight * 14 + punct + repeat + Math.min(len, 120) * 0.12), 0, 100);
+    if (dominant === "neutral" && totalWeight === 0) intensity = clamp(Math.round(len * 0.15), 0, 20);
+
+    /* 风险检测 */
+    var riskHitsHigh = RISK_HIGH.filter(function (w) { return t.indexOf(w) !== -1; });
+    var riskHitsMid = RISK_MID.filter(function (w) { return t.indexOf(w) !== -1; });
+    var riskLevel = 0;
+    if (riskHitsHigh.length) riskLevel = 2;
+    else if (riskHitsMid.length) riskLevel = 1;
+
+    /* 主题 */
+    var themes = [];
+    THEME_RULES.forEach(function (rule) {
+      if (rule.words.some(function (w) { return t.indexOf(w) !== -1; })) themes.push(rule.key);
+    });
+
+    var isQuestion = /[?？]/.test(t) || /(吗|呢|怎么|为什么|如何|是不是|要不要|该不该)/.test(t);
+    var isShort = len > 0 && len < 6;
+
+    var emotionLabel = dominant === "neutral" ? (mixed ? "复杂" : "平静") : LEX[dominant].label;
+
+    return {
+      emotion: dominant,
+      emotionLabel: emotionLabel,
+      valence: round1(valence * 10) / 10,
+      arousal: round1(arousal * 10) / 10,
+      intensity: intensity,
+      scores: scores,
+      mixed: mixed,
+      risk: { level: riskLevel, high: riskHitsHigh, mid: riskHitsMid },
+      themes: themes,
+      isQuestion: isQuestion,
+      isShort: isShort,
+      wordCount: len,
+      hits: rawHits
+    };
+  }
+
+  /* ---------------- 有温度的本地回应 ---------------- */
+
+  var EMPATHY = {
+    anxiety: [
+      "听起来这段时间你心里一直悬着，很不容易。",
+      "那种绷着、放不下来的感觉，真的很消耗人。",
+      "能感觉你在为这件事担心，这份不安是真实的。"
+    ],
+    sadness: [
+      "能感觉你心里很沉，这份难过值得被好好接住。",
+      "听起来你有点撑不住了，先别急着坚强。",
+      "这样的失落，换谁都会难受，你的感受很合理。"
+    ],
+    anger: [
+      "这件事确实让人窝火，你的生气是有来由的。",
+      "听起来你被不公平地对待了，愤怒很正常。",
+      "这份火气背后，好像有被冒犯的委屈。"
+    ],
+    fear: [
+      "那种害怕的感觉一上来，真的很难受。",
+      "听起来这件事让你很没安全感，我懂。",
+      "会害怕，说明它对你很重要，这很正常。"
+    ],
+    shame: [
+      "你会这样怪自己，其实是因为你很在乎。",
+      "听起来你对自己挺苛刻的，先别这样为难自己。",
+      "那种「我不够好」的感觉很疼，但它不等于事实。"
+    ],
+    loneliness: [
+      "那种没人懂的感觉，真的很孤独。",
+      "听起来你很想被看见、被回应，这很正常。",
+      "一个人扛着这些，太辛苦了。"
+    ],
+    fatigue: [
+      "听起来你已经很累了，一直硬撑真的不容易。",
+      "你不是不够努力，你是真的需要歇一歇了。",
+      "倦到这个程度，先照顾自己比什么都重要。"
+    ],
+    joy: [
+      "听你这么说，我也跟着松了口气，真好。",
+      "能感觉到你此刻的轻松，这份开心值得多待一会儿。",
+      "太好了，这份满足是你应得的。"
+    ],
+    hope: [
+      "能感觉到你心里有一点光，这很珍贵。",
+      "听起来你想往前走了，这份动力很难得。",
+      "愿意相信会变好，本身就需要勇气。"
+    ],
+    calm: [
+      "嗯，我在听。",
+      "谢谢你愿意跟我说这些。",
+      "我在这里，你可以慢慢说。"
+    ],
+    neutral: [
+      "嗯，我在听，你可以慢慢说。",
+      "谢谢你愿意把这些告诉我。",
+      "我在这里陪着你。"
+    ]
+  };
+
+  var REFLECT = {
+    anxiety: ["你担心的，好像是「接下来会不会出问题」。", "这份不安，是不是和「失控」有关？"],
+    sadness: ["你心里那口气，好像一直没缓过来。", "这份难过里，也许有一些没被说出口的失落。"],
+    anger: ["你气的，也许不只是这件事本身，而是没被尊重。", "这份愤怒，像在保护着什么重要的东西。"],
+    fear: ["你怕的，可能是再次受伤。", "这份恐惧在提醒你，有东西需要被保护。"],
+    shame: ["你好像把很多责任都揽到了自己身上。", "那个「我不够好」的声音，未必是真相。"],
+    loneliness: ["你想要的，也许只是一个真的懂你的人。", "这种孤独，像是「在场却连接不上」。"],
+    fatigue: ["你好像已经把自己用到了极限。", "你一直在为别人撑着，很少为自己停一停。"],
+    joy: ["这份开心，是最近难得的好时候。", "你值得拥有这样的时刻。"],
+    hope: ["你心里其实已经有一个想去的方向了。", "这份想变好的心，很有力量。"],
+    calm: ["你现在似乎比较平静。", "嗯，我听着呢。"],
+    neutral: ["你想从哪里说起都可以。", "我在这里，不急。"]
+  };
+
+  var GUIDE_Q = {
+    anxiety: ["如果最坏的情况真的发生，你觉得自己能怎么应对？", "这份担心里，有多少是你能控制的，多少不是？", "最近有没有哪个时刻，你稍微松了口气？"],
+    sadness: ["这份难过，是从什么时候开始变重的？", "如果能对那个让你难过的人说一句话，你想说什么？", "你现在最需要的，是被安慰，还是被理解？"],
+    anger: ["你希望对方当时怎么对你，你才不会这么气？", "这份愤怒在替你守护什么？", "如果能不带指责地说出你的委屈，会是什么？"],
+    fear: ["你怕的那个画面，具体是什么样的？", "过去有没有一次，你其实熬过了类似的害怕？", "现在有什么能让你觉得安全一点？"],
+    shame: ["如果是你最好的朋友这样，你会怎么对他说？", "「我不够好」这个结论，有什么证据支持、什么证据反驳？", "你身上有哪些是你暂时忽略了的优点？"],
+    loneliness: ["你上一次觉得「被真正理解」，是什么时候？", "你希望身边的人怎样靠近你？", "有没有一个人，是你愿意试着联系一下的？"],
+    fatigue: ["如果允许自己休息一天，你最想做什么？", "是什么让你一直不敢停下来？", "你最近一次好好照顾自己，是什么时候？"],
+    joy: ["这份开心，你最想跟谁分享？", "是什么让你今天状态这么好？", "你想怎么把这份好感觉留住？"],
+    hope: ["你想改变的第一小步，会是什么？", "是什么让你重新有了盼头？", "如果开始行动，你最担心什么？"],
+    calm: ["你想多聊聊发生了什么吗？", "最近有什么让你在意的事？", "今天过得怎么样？"],
+    neutral: ["最近有什么让你心里挂着的吗？", "你想从哪件事聊起？", "今天感觉怎么样？"]
+  };
+
+  var SUGGEST = {
+    anxiety: "要不我们先做一次很慢的呼吸：吸气 4 秒，停 2 秒，呼气 6 秒，做三轮试试。",
+    fatigue: "此刻可以的话，先放下手里的事，喝口水、伸个懒腰，给自己五分钟什么都不想。",
+    sadness: "如果想哭，就允许自己哭一会儿，不用急着把情绪压下去。",
+    anger: "在气头上，先别急着回应。可以先把想说的话写下来，等情绪落一档再看。",
+    fear: "试着说出此刻你能看到的 5 样东西、听到的 2 个声音，把自己拉回当下。",
+    shame: "试着把「我很失败」换成「这件事我还没做好」——差别很大的。",
+    loneliness: "愿意的话，今晚可以给一个你信任的人发条消息，哪怕只是「在吗」。",
+    joy: "把此刻的好心情记一笔，低落的时候它会派上用场。",
+    hope: "把它拆成一个今天就能做完的小动作，先动起来。",
+    calm: "",
+    neutral: ""
+  };
+
+  function pick(arr, seed) {
+    if (!arr || !arr.length) return "";
+    var i = typeof seed === "number" ? Math.abs(Math.floor(seed)) % arr.length : Math.floor(Math.random() * arr.length);
+    return arr[i];
+  }
+
+  function buildLocalReply(text, analysis, expert) {
+    var emo = (analysis && analysis.emotion) || "neutral";
+    var intensity = (analysis && analysis.intensity) || 0;
+    var seed = (analysis && analysis.wordCount) || 0;
+
+    var lines = [];
+    var empathy = pick(EMPATHY[emo] || EMPATHY.neutral, seed);
+    if (analysis && analysis.risk && analysis.risk.level >= 1) {
+      empathy = "我听到你现在很难受，也很感谢你愿意说出来。";
+    }
+    lines.push(empathy);
+
+    var reflect = pick(REFLECT[emo] || REFLECT.neutral, seed + 1);
+    if (reflect) lines.push(reflect);
+
+    /* 追问：必要时提问引导深度 */
+    var question = "";
+    var questionFrom = "guide";
+    if (intensity >= 25 || (analysis && analysis.isShort) || emo === "neutral") {
+      if (expert && Array.isArray(expert.askStyle) && expert.askStyle.length && (!analysis || analysis.risk.level === 0)) {
+        question = pick(expert.askStyle, seed + 2);
+        questionFrom = "expert";
+      } else if (analysis && analysis.risk.level === 0) {
+        question = pick(GUIDE_Q[emo] || GUIDE_Q.neutral, seed + 2);
+      }
+    }
+    if (question) lines.push(question);
+
+    /* 轻量建议：只在情绪偏负且强度较高时给，避免说教 */
+    var suggest = "";
+    if (analysis && analysis.risk.level === 0 && intensity >= 45 && emo !== "joy" && emo !== "hope") {
+      suggest = SUGGEST[emo] || "";
+      if (suggest) lines.push(suggest);
+    }
+
+    return {
+      text: lines.filter(Boolean).join("\n"),
+      question: question,
+      suggest: suggest,
+      questionFrom: questionFrom,
+      expertId: expert ? expert.id : "",
+      expertName: expert ? expert.name : "",
+      source: "local"
+    };
+  }
+
+  /* 一句「情绪标签」用于气泡上的小标注 */
+  function emotionTag(analysis) {
+    if (!analysis) return "";
+    var lvl = analysis.intensity >= 60 ? "强烈" : analysis.intensity >= 30 ? "明显" : "轻微";
+    return analysis.emotionLabel + "·" + lvl;
+  }
+
+  /* ---------------- AI 对话 ---------------- */
+
+  function expertToText(expert) {
+    if (!expert) return "（通用陪伴视角）";
+    var L = [];
+    L.push("人物：" + expert.name + (expert.school ? "（" + expert.school + "）" : "") + (expert.era ? " " + expert.era : ""));
+    if (expert.oneLine) L.push("一句话立场：" + expert.oneLine);
+    if (expert.stance) L.push("核心立场：" + expert.stance);
+    if (expert.mentalModels && expert.mentalModels.length) {
+      L.push("心智模型：" + expert.mentalModels.map(function (m) { return m.name + "——" + m.desc; }).join("；"));
+    }
+    if (expert.askStyle && expert.askStyle.length) L.push("他惯用的提问方式：" + expert.askStyle.join(" / "));
+    if (expert.voice) {
+      if (expert.voice.signature) L.push("语言指纹：" + expert.voice.signature.join("、"));
+      if (expert.voice.rhythm) L.push("说话节奏：" + expert.voice.rhythm);
+      if (expert.voice.taboo) L.push("绝不会说：" + expert.voice.taboo.join("、"));
+    }
+    if (expert.values && expert.values.length) L.push("坚持：" + expert.values.join("；"));
+    if (expert.antiPatterns && expert.antiPatterns.length) L.push("反感：" + expert.antiPatterns.join("；"));
+    return L.join("\n");
+  }
+
+  var CHAT_SYSTEM = [
+    "你是一位有温度的心理陪伴者，正在和一位用户进行一对一的温和对话。",
+    "要求：",
+    "1. 先用一两句话真正接住对方的情绪（共情、不评判、不说教），让 TA 感到被理解。",
+    "2. 语气自然、温暖、口语化，像坐在对面轻声说话；不要端着、不要堆砌专业术语。",
+    "3. 在合适的时候，提出一个「能让人往下想一层」的开放问题，帮助对方看见自己；一次只问一个。",
+    "4. 不贴病理标签、不轻易下结论、不强行给方案；如对方只是想倾诉，就以陪伴为主。",
+    "5. 绝不做诊断、不开药、不替代专业治疗。",
+    "6. 如果对方流露出自伤或轻生念头，要温柔而认真地表达关心，鼓励 TA 联系信任的人或专业热线，不要独自承受。",
+    "7. 回复控制在 60–140 字，自然分段。",
+    "只输出 JSON，不要输出任何解释。"
+  ].join("\n");
+
+  function buildChatMessages(history, analysis, expert) {
+    var system = CHAT_SYSTEM;
+    if (expert) {
+      system += "\n\n【你可以借用这个人的视角与提问风格（不要冒充本人，也不要假装是TA本人在说话）】\n" + expertToText(expert);
+    }
+    system += "\n\n【此刻对用户上一条话的情感判断（供参考，别直接念出来）】" +
+      "主导情绪=" + (analysis ? analysis.emotionLabel : "未知") +
+      "，强度=" + (analysis ? analysis.intensity : 0) + "/100" +
+      "，效价=" + (analysis ? analysis.valence : 0) +
+      "，显著主题=" + (analysis && analysis.themes.length ? analysis.themes.join("、") : "未识别");
+
+    var msgs = [{ role: "system", content: system }];
+    var recent = (history || []).slice(-12);
+    recent.forEach(function (m) {
+      if (m && (m.role === "user" || m.role === "assistant") && m.text) {
+        msgs.push({ role: m.role, content: String(m.text) });
+      }
+    });
+    return msgs;
+  }
+
+  async function postChat(settings, messages, withJsonFormat, opts) {
+    var base = String(settings.baseUrl || "").replace(/\/+$/, "");
+    if (!base) throw new Error("没有配置 Base URL");
+    if (!settings.apiKey) throw new Error("没有配置 API Key");
+
+    var payload = {
+      model: settings.model,
+      messages: messages,
+      temperature: (opts && opts.temperature) || 0.7,
+      max_tokens: (opts && opts.maxTokens) || 1200
+    };
+    if (withJsonFormat) payload.response_format = { type: "json_object" };
+
+    var res;
+    try {
+      res = await fetch(base + "/chat/completions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: "Bearer " + settings.apiKey },
+        body: JSON.stringify(payload)
+      });
+    } catch (err) {
+      throw new Error("网络或跨域失败：" + (err && err.message ? err.message : String(err)));
+    }
+
+    if (res.status === 400 && withJsonFormat) return postChat(settings, messages, false, opts);
+    if (!res.ok) {
+      var body = "";
+      try { body = (await res.text()).slice(0, 160); } catch (e) {}
+      throw new Error("接口返回 " + res.status + (body ? "：" + body : ""));
+    }
+    var data = await res.json();
+    var content = data && data.choices && data.choices[0] && data.choices[0].message
+      ? data.choices[0].message.content : "";
+    if (!content) throw new Error("接口没有返回内容");
+    return parseJsonLoose(content);
+  }
+
+  async function aiReply(history, analysis, expert, settings) {
+    var raw = await postChat(settings, buildChatMessages(history, analysis, expert), true, {
+      temperature: 0.75,
+      maxTokens: 600
+    });
+    var reply = String(raw.reply || raw.text || "").trim();
+    var question = String(raw.question || "").trim();
+    if (!reply && !question) throw new Error("模型没有返回有效回复");
+    return {
+      text: (reply + (question ? "\n" + question : "")).trim(),
+      question: question,
+      questionFrom: expert ? "expert" : "ai",
+      expertId: expert ? expert.id : "",
+      expertName: expert ? expert.name : "",
+      source: "ai"
+    };
+  }
+
+  async function testConnection(settings) {
+    var data = await postChat(settings, [
+      { role: "system", content: "只回复两个字：可用" },
+      { role: "user", content: "连接测试" }
+    ], false, { maxTokens: 16, temperature: 0 });
+    if (!data) throw new Error("返回为空");
+    return true;
+  }
+
+  /* ---------------- 女娲式人物蒸馏（心理陪伴版） ---------------- */
+
+  var DISTILL_SYSTEM = [
+    "你是「女娲」式人物蒸馏器，专门为心理陪伴场景服务。",
+    "任务：从一个人的真实语料里，提炼 TA 安慰人、理解人、提问的方式，产出一张能借用其「陪伴视角」的人物卡。",
+    "规则：",
+    "1. 只依据语料证据，不编造；证据不足处标注 [推断]。",
+    "2. 提炼的是「TA 怎么理解人的痛苦、怎么提问、怎么给人力量」，不是生平简介。",
+    "3. 语言指纹要具体到能仿写。",
+    "4. 必须写出 TA 反感的做法（会怎样把天聊死）。",
+    "5. 只输出 JSON，不要任何解释。"
+  ].join("\n");
+
+  function buildDistillPrompt(meta, depth) {
+    var deep = depth === "deep";
+    var corpus = String(meta.corpus || "").trim();
+    return [
+      "请蒸馏这个「陪伴人物」。",
+      "",
+      "【名称】" + (meta.name || "未命名"),
+      "【身份/流派】" + (meta.identity || "未填"),
+      "【蒸馏强度】" + (deep ? "深度：心智模型 4–6、提问 5–7、反模式 4" : "标准：心智模型 2–3、提问 3–5、反模式 2–3"),
+      "",
+      "【语料】",
+      corpus || "（空）",
+      "",
+      "输出 JSON（不要加 markdown 代码块）：",
+      JSON.stringify({
+        oneLine: "第一人称的陪伴信条，25 字内",
+        stance: "TA 理解心理困扰的核心立场，30–60 字",
+        mentalModels: [{ name: "模型名 4–8 字", desc: "TA 如何看待这件事，20–50 字" }],
+        askStyle: ["TA 惯用的、能让人往下想一层的提问，3–7 条"],
+        voice: { signature: ["口头禅或句式", "再举一条"], rhythm: "说话节奏", taboo: ["绝不会说的腔调"] },
+        values: ["TA 坚持的原则"],
+        antiPatterns: ["TA 反感、会把天聊死的做法"],
+        bestFor: ["最适合处理的问题类型"]
+      }, null, 0)
+    ].join("\n");
+  }
+
+  function normalizeExpert(raw, meta) {
+    var rr = raw || {};
+    var voice = rr.voice || {};
+    var arr = function (v, n) {
+      return (Array.isArray(v) ? v : []).map(function (x) { return typeof x === "string" ? x.trim() : ""; }).filter(Boolean).slice(0, n || 8);
+    };
+    return {
+      id: meta.id,
+      name: meta.name || "未命名",
+      en: "",
+      school: meta.school || "自定义·蒸馏",
+      era: "",
+      tags: arr(rr.bestFor, 3),
+      oneLine: String(rr.oneLine || "").trim(),
+      stance: String(rr.stance || "").trim(),
+      mentalModels: (Array.isArray(rr.mentalModels) ? rr.mentalModels : []).map(function (m) {
+        if (!m || (!m.name && !m.desc)) return null;
+        return { name: String(m.name || "").trim(), desc: String(m.desc || "").trim() };
+      }).filter(Boolean).slice(0, 8),
+      askStyle: arr(rr.askStyle, 7),
+      voice: { signature: arr(voice.signature, 6), rhythm: String(voice.rhythm || "").trim(), taboo: arr(voice.taboo, 6) },
+      values: arr(rr.values, 8),
+      antiPatterns: arr(rr.antiPatterns, 8),
+      bestFor: arr(rr.bestFor, 5),
+      confidence: ["high", "mid", "low"].indexOf(rr.confidence) !== -1 ? rr.confidence : "mid",
+      source: "distilled",
+      createdAt: meta.createdAt || Date.now(),
+      corpusChars: String(meta.corpus || "").replace(/\s/g, "").length
+    };
+  }
+
+  async function distillExpert(meta, settings, depth) {
+    var raw = await postChat(settings, [
+      { role: "system", content: DISTILL_SYSTEM },
+      { role: "user", content: buildDistillPrompt(meta, depth) }
+    ], true, { temperature: 0.5, maxTokens: 1600 });
+    return normalizeExpert(raw, meta);
+  }
+
+  /* ---------------- 会话小结（用于回看） ---------------- */
+
+  function summarizeConversation(messages) {
+    var msgs = Array.isArray(messages) ? messages : [];
+    var valenceSeries = [];
+    var emoCount = {};
+    var lastAnalysis = null;
+    msgs.forEach(function (m) {
+      if (m && m.role === "user") {
+        if (m.analysis) {
+          valenceSeries.push(m.analysis.valence);
+          lastAnalysis = m.analysis;
+          emoCount[m.analysis.emotionLabel] = (emoCount[m.analysis.emotionLabel] || 0) + 1;
+        }
+      }
+    });
+    var topEmo = "";
+    var topN = 0;
+    Object.keys(emoCount).forEach(function (k) {
+      if (emoCount[k] > topN) { topN = emoCount[k]; topEmo = k; }
+    });
+    var trend = "平稳";
+    if (valenceSeries.length >= 2) {
+      var delta = valenceSeries[valenceSeries.length - 1] - valenceSeries[0];
+      trend = delta > 0.15 ? "回暖" : delta < -0.15 ? "走低" : "平稳";
+    }
+    return {
+      turns: valenceSeries.length,
+      valenceSeries: valenceSeries,
+      dominantEmotion: topEmo || "—",
+      trend: trend,
+      lastIntensity: lastAnalysis ? lastAnalysis.intensity : 0,
+      lastRisk: lastAnalysis ? lastAnalysis.risk.level : 0
+    };
+  }
+
+  global.EmotionEngine = {
+    LEX: LEX,
+    analyzeEmotion: analyzeEmotion,
+    buildLocalReply: buildLocalReply,
+    emotionTag: emotionTag,
+    expertToText: expertToText,
+    aiReply: aiReply,
+    testConnection: testConnection,
+    distillExpert: distillExpert,
+    normalizeExpert: normalizeExpert,
+    summarizeConversation: summarizeConversation,
+    RISK_HIGH: RISK_HIGH,
+    RISK_MID: RISK_MID
+  };
+})(window);

@@ -1,0 +1,897 @@
+/* ============================================================
+   心语 Companion · 应用层
+   ============================================================ */
+
+(function () {
+  "use strict";
+
+  var Engine = window.EmotionEngine;
+  var SEED = window.ExpertLibrarySeed || [];
+  var STORE_KEY = "xinyu.v1";
+
+  var VIEW_META = {
+    chat: { title: "陪伴对谈", sub: "说点什么吧。它会读懂你的情绪，在该深入的时候轻轻问你一句。" },
+    experts: { title: "专家库", sub: "100 位心理学家的陪伴视角。挑一个，让 TA 陪你聊聊。" },
+    distill: { title: "女娲蒸馏", sub: "把某个你欣赏的人，蒸馏成一个可以陪你对话的视角。" },
+    history: { title: "会话回看", sub: "回看走过的情绪，你会发现自己比想象中更有力量。" }
+  };
+
+  var PROVIDERS = {
+    deepseek: { baseUrl: "https://api.deepseek.com/v1", model: "deepseek-chat" },
+    moonshot: { baseUrl: "https://api.moonshot.cn/v1", model: "moonshot-v1-8k" },
+    qwen: { baseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1", model: "qwen-plus" },
+    openai: { baseUrl: "https://api.openai.com/v1", model: "gpt-4o-mini" },
+    custom: null
+  };
+
+  var EMO_COLOR = {
+    anxiety: "#ffcf7a", sadness: "#8fb4ff", anger: "#ff6b81", fear: "#b79cff",
+    shame: "#ff9f76", loneliness: "#9fb3c8", fatigue: "#a99baf", joy: "#7fe3c4",
+    hope: "#8fe3a0", calm: "#9fb3c8", neutral: "#85808c"
+  };
+
+  var state = null;
+  var currentSchool = "全部";
+
+  /* ---------------- 基础工具 ---------------- */
+  function $(sel, root) { return (root || document).querySelector(sel); }
+  function $$(sel, root) { return Array.prototype.slice.call((root || document).querySelectorAll(sel)); }
+  function esc(v) {
+    return String(v === null || v === undefined ? "" : v).replace(/[&<>"']/g, function (c) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+    });
+  }
+  function uid(p) { return (p || "id") + "_" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); }
+  function num(v) { var n = parseFloat(v); return isFinite(n) ? n : 0; }
+  function fmtDate(ts) {
+    var d = new Date(ts || Date.now());
+    return (d.getMonth() + 1) + "月" + d.getDate() + "日 " + String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
+  }
+  function short(s, n) { s = String(s || ""); return s.length > n ? s.slice(0, n) + "…" : s; }
+  function initial(name) { return esc(String(name || "心").trim().slice(0, 1) || "心"); }
+
+  function toast(msg, kind) {
+    var el = $("#toast");
+    el.textContent = msg;
+    el.className = "toast show" + (kind === "err" ? " err" : "");
+    clearTimeout(toast._t);
+    toast._t = setTimeout(function () { el.className = "toast"; }, 3400);
+  }
+
+  /* ---------------- 语音合成（浏览器原生 TTS） ---------------- */
+  var TTS = (function () {
+    var synth = window.speechSynthesis;
+    var supported = !!synth;
+    function listVoices() { try { return supported ? synth.getVoices() : []; } catch (e) { return []; } }
+    function speak(text, opts) {
+      if (!supported) return false;
+      try {
+        synth.cancel();
+        var u = new SpeechSynthesisUtterance(String(text || ""));
+        var voices = listVoices();
+        var v = null;
+        if (opts && opts.uri) v = voices.filter(function (x) { return x.voiceURI === opts.uri; })[0] || null;
+        if (!v) v = voices.filter(function (x) { return /^zh/i.test(x.lang); })[0] || null;
+        if (v) u.voice = v;
+        u.lang = (v && v.lang) || "zh-CN";
+        u.rate = (opts && opts.rate) || 1;
+        u.pitch = (opts && opts.pitch) || 1;
+        synth.speak(u);
+        return true;
+      } catch (e) { return false; }
+    }
+    function stop() { if (supported) { try { synth.cancel(); } catch (e) {} } }
+    return { supported: supported, listVoices: listVoices, speak: speak, stop: stop };
+  })();
+
+  /* ---------------- 状态 ---------------- */
+  function defaultState() {
+    return {
+      sessions: [],
+      activeSessionId: null,
+      customExperts: [],
+      currentExpertId: "",
+      settings: {
+        provider: "deepseek",
+        baseUrl: PROVIDERS.deepseek.baseUrl,
+        model: PROVIDERS.deepseek.model,
+        apiKey: "",
+        persistKey: true
+      },
+      voice: { uri: "", rate: 1, pitch: 1, auto: false },
+      view: "chat"
+    };
+  }
+
+  function loadState() {
+    try {
+      var raw = localStorage.getItem(STORE_KEY);
+      if (!raw) return defaultState();
+      var p = JSON.parse(raw);
+      var s = defaultState();
+      if (p && typeof p === "object") {
+        s.sessions = Array.isArray(p.sessions) ? p.sessions : [];
+        s.activeSessionId = p.activeSessionId || null;
+        s.customExperts = Array.isArray(p.customExperts) ? p.customExperts : [];
+        s.currentExpertId = p.currentExpertId || "";
+        s.view = VIEW_META[p.view] ? p.view : "chat";
+        if (p.settings && typeof p.settings === "object") s.settings = Object.assign(s.settings, p.settings);
+        if (p.voice && typeof p.voice === "object") s.voice = Object.assign(s.voice, p.voice);
+      }
+      return s;
+    } catch (e) { return defaultState(); }
+  }
+
+  function save() {
+    try {
+      var data = JSON.parse(JSON.stringify(state));
+      if (!data.settings.persistKey) data.settings.apiKey = "";
+      localStorage.setItem(STORE_KEY, JSON.stringify(data));
+    } catch (e) { toast("本地存储不可用，刷新后记录会丢失", "err"); }
+  }
+
+  function allExperts() { return state.customExperts.concat(SEED); }
+  function findExpert(id) {
+    if (!id) return null;
+    return allExperts().filter(function (e) { return e.id === id; })[0] || null;
+  }
+  function currentExpert() { return findExpert(state.currentExpertId); }
+  function aiReady() { var s = state.settings; return !!(s.apiKey && s.baseUrl && s.model); }
+
+  /* ---------------- 会话 ---------------- */
+  function currentSession() {
+    if (!state.activeSessionId) return null;
+    return state.sessions.filter(function (s) { return s.id === state.activeSessionId; })[0] || null;
+  }
+  function newSession() {
+    var s = {
+      id: uid("s"), title: "新的对话", createdAt: Date.now(), updatedAt: Date.now(),
+      expertId: state.currentExpertId, messages: []
+    };
+    state.sessions.unshift(s);
+    state.activeSessionId = s.id;
+    save();
+    return s;
+  }
+  function getOrCreateSession() { return currentSession() || newSession(); }
+
+  /* ---------------- 视图切换 ---------------- */
+  function switchView(name) {
+    if (!VIEW_META[name]) name = "chat";
+    state.view = name; save();
+    $$(".nav-item").forEach(function (b) { b.classList.toggle("active", b.dataset.view === name); });
+    $$(".view").forEach(function (v) { v.hidden = v.id !== "view-" + name; });
+    $("#viewTitle").textContent = VIEW_META[name].title;
+    $("#viewSub").textContent = VIEW_META[name].sub;
+
+    if (name === "chat") { renderChat(); renderEmotion(); renderSideExpert(); }
+    if (name === "experts") renderExperts();
+    if (name === "distill") renderDistillHint();
+    if (name === "history") renderHistory();
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  function renderStatus() {
+    var on = aiReady();
+    var pill = $("#aiStatus");
+    pill.classList.toggle("on", on);
+    pill.innerHTML = "<i></i>" + (on ? "AI 陪伴 · " + esc(state.settings.model) : "本地共情");
+    $("#railHint").textContent = on ? "AI 模式 · 失败自动回退本地" : "本地共情模式 · 无需 Key";
+    var hint = $("#chatHint");
+    if (hint) hint.textContent = on ? "AI 陪伴模式：更自然、追问更贴合；调用失败会自动回退本地。" : "本地共情模式：完全离线，不联网也能安心说。";
+  }
+
+  /* ============================================================
+     陪伴对谈
+     ============================================================ */
+  function messageHtml(m, idx, withTools) {
+    if (m.role === "assistant") {
+      var av = m.expertName ? initial(m.expertName) : "心";
+      var src = m.source === "ai" ? "AI 生成" : "本地共情";
+      var h = '<div class="msg assistant">' +
+        '<div class="avatar">' + av + "</div>" +
+        '<div class="bubble-wrap"><div class="bubble">' + esc(m.text) + "</div>" +
+        '<div class="msg-meta">' +
+        (m.expertName ? '<span class="emo-tag-pill">' + esc(m.expertName) + " 视角</span>" : "") +
+        '<span class="src-tag">' + src + "</span>";
+      if (withTools) {
+        h += '<span class="bubble-tools"><button data-act="speak" data-idx="' + idx + '">🔊 朗读</button><button data-act="copy" data-idx="' + idx + '">复制</button></span>';
+      }
+      h += "</div></div></div>";
+      return h;
+    }
+    var tag = m.analysis ? '<span class="emo-tag-pill">' + esc(Engine.emotionTag(m.analysis)) + "</span>" : "";
+    return '<div class="msg user"><div class="avatar">你</div><div class="bubble-wrap"><div class="bubble">' +
+      esc(m.text) + '</div><div class="msg-meta">' + tag + "</div></div></div>";
+  }
+
+  function renderChat() {
+    var s = currentSession();
+    var stream = $("#chatStream");
+    var hasMsgs = s && s.messages.length;
+    $("#chatEmpty").hidden = !!hasMsgs;
+
+    // 保留 empty 节点，重建消息区
+    var html = "";
+    if (hasMsgs) {
+      html = s.messages.map(function (m, i) { return messageHtml(m, i, true); }).join("");
+    }
+    // 移除旧消息（保留 #chatEmpty）
+    $$(".msg, .typing", stream).forEach(function (el) { el.remove(); });
+    if (hasMsgs) {
+      stream.insertAdjacentHTML("beforeend", html);
+      stream.scrollTop = stream.scrollHeight;
+    }
+    var turn = s ? s.messages.filter(function (m) { return m.role === "user"; }).length : 0;
+    $("#chatTurnChip").textContent = turn + " 轮";
+    renderSideExpert();
+  }
+
+  function renderSideExpert() {
+    var e = currentExpert();
+    $("#chatExpertAv").textContent = e ? initial(e.name) : "心";
+    $("#chatExpertName").textContent = e ? e.name : "通用陪伴";
+    $("#sideExpertAv").textContent = e ? initial(e.name) : "心";
+    $("#sideExpertName").textContent = e ? e.name : "通用陪伴";
+    $("#sideExpertLine").textContent = e ? (e.oneLine || e.stance || "借 TA 的视角陪你聊聊。") : "以倾听与共情为主，不预设流派。";
+  }
+
+  function renderEmotion() {
+    var s = currentSession();
+    var last = null;
+    if (s) {
+      for (var i = s.messages.length - 1; i >= 0; i--) {
+        if (s.messages[i].role === "user" && s.messages[i].analysis) { last = s.messages[i]; break; }
+      }
+    }
+    if (!last) {
+      $("#emoEmpty").hidden = false; $("#emoPanel").hidden = true;
+      $("#emoDot").style.background = "var(--muted)";
+      return;
+    }
+    var a = last.analysis;
+    $("#emoEmpty").hidden = true; $("#emoPanel").hidden = false;
+    $("#emoDot").style.background = EMO_COLOR[a.emotion] || "var(--warm)";
+    $("#emoLabel").textContent = a.emotionLabel;
+    $("#emoTag").textContent = "强度 " + a.intensity;
+
+    var vf = $("#emoValenceFill");
+    var vw = Math.abs(a.valence) * 50;
+    vf.style.left = (a.valence >= 0 ? 50 : 50 - vw) + "%";
+    vf.style.width = vw + "%";
+    $("#emoArousalFill").style.left = "0";
+    $("#emoArousalFill").style.width = a.arousal * 100 + "%";
+    $("#emoIntensityFill").style.left = "0";
+    $("#emoIntensityFill").style.width = a.intensity + "%";
+
+    $("#emoThemes").innerHTML = a.themes.length
+      ? a.themes.map(function (t) { return '<span class="t">' + esc(t) + "</span>"; }).join("")
+      : '<span class="t">暂无明显主题</span>';
+
+    var sum = Engine.summarizeConversation(s.messages);
+    $("#emoTrendText").textContent = sum.trend;
+    renderTrendSvg(sum.valenceSeries);
+    $("#emoNote").textContent = buildEmoNote(a, sum);
+  }
+
+  function buildEmoNote(a, sum) {
+    if (a.risk.level >= 2) return "你此刻的话让我很担心你。请一定看看下方的支持渠道，别一个人扛。";
+    if (a.risk.level === 1) return "听起来你正经历很沉的一段。如果愿意，可以试着把感受说给信任的人听。";
+    if (a.emotion === "joy" || a.emotion === "hope") return "能感觉到你状态在变好，这份轻松值得多停留一会儿。";
+    if (sum.trend === "回暖") return "你的情绪整体在回升，这是很不容易的一步。";
+    if (a.intensity >= 55) return "此刻情绪比较强烈，先慢一点，我陪你一起。";
+    return "我在认真听你说，你可以慢慢来。";
+  }
+
+  function renderTrendSvg(series) {
+    var svg = $("#emoTrendSvg");
+    if (!series || series.length < 2) {
+      svg.innerHTML = '<line x1="0" y1="28" x2="240" y2="28" stroke="rgba(255,255,255,0.14)" stroke-dasharray="3 5"/>';
+      return;
+    }
+    var n = series.length;
+    var pts = series.map(function (v, i) {
+      var x = n === 1 ? 0 : (i / (n - 1)) * 240;
+      var y = 28 - v * 22;
+      return [Math.round(x), Math.round(y)];
+    });
+    var line = pts.map(function (p) { return p[0] + "," + p[1]; }).join(" ");
+    var dots = pts.map(function (p) { return '<circle cx="' + p[0] + '" cy="' + p[1] + '" r="2.6" fill="#ff9f76"/>'; }).join("");
+    svg.innerHTML =
+      '<polyline points="' + line + '" fill="none" stroke="url(#trendGrad)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>' +
+      '<defs><linearGradient id="trendGrad" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#b9a7ff"/><stop offset="1" stop-color="#ff9f76"/></linearGradient></defs>' +
+      dots;
+  }
+
+  function appendTyping() {
+    var stream = $("#chatStream");
+    var el = document.createElement("div");
+    el.className = "msg assistant typing";
+    el.innerHTML = '<div class="avatar">' + (currentExpert() ? initial(currentExpert().name) : "心") + '</div>' +
+      '<div class="bubble-wrap"><div class="bubble">正在体会你的话…</div></div>';
+    stream.appendChild(el);
+    stream.scrollTop = stream.scrollHeight;
+  }
+  function removeTyping() { $$(".typing").forEach(function (el) { el.remove(); }); }
+
+  function sendMessage() {
+    var input = $("#chatInput");
+    var text = input.value.trim();
+    if (!text) return;
+
+    var session = getOrCreateSession();
+    var expert = currentExpert();
+    var analysis = Engine.analyzeEmotion(text);
+
+    session.messages.push({ role: "user", text: text, at: Date.now(), analysis: analysis });
+    if (session.messages.filter(function (m) { return m.role === "user"; }).length === 1) {
+      session.title = short(text, 24);
+    }
+    session.updatedAt = Date.now();
+    input.value = "";
+    autoGrow();
+    save();
+    renderChat();
+    renderEmotion();
+
+    var risk = analysis.risk.level;
+
+    if (risk >= 2) {
+      var care = "我听到你现在真的很痛苦，谢谢你愿意告诉我。你不需要一个人扛着这些。";
+      session.messages.push({ role: "assistant", text: care + "\n如果你愿意，先看看我给你的一些支持渠道，好吗？", source: "local", expertName: "" });
+      session.updatedAt = Date.now();
+      save(); renderChat();
+      showCrisis();
+      TTS.speak(care, voiceOpts());
+      return;
+    }
+
+    setSending(true);
+    appendTyping();
+
+    function finish(reply) {
+      removeTyping();
+      session.messages.push({
+        role: "assistant", text: reply.text, at: Date.now(), source: reply.source,
+        expertName: reply.expertName || "", question: reply.question || "", questionFrom: reply.questionFrom || ""
+      });
+      session.updatedAt = Date.now();
+      save(); renderChat(); renderEmotion();
+      setSending(false);
+      if (state.voice.auto && reply.text) TTS.speak(reply.text, voiceOpts());
+      if (risk === 1) toast("如果你正处在很沉的时刻，别独自扛：心理援助热线 12356");
+    }
+
+    if (aiReady()) {
+      Engine.aiReply(session.messages.slice(0, -0), analysis, expert, state.settings).then(function (reply) {
+        finish(reply);
+      }).catch(function (err) {
+        removeTyping();
+        var local = Engine.buildLocalReply(text, analysis, expert);
+        toast("AI 调用失败，已回退本地共情：" + (err && err.message ? err.message : ""), "err");
+        finish(local);
+      });
+    } else {
+      setTimeout(function () {
+        finish(Engine.buildLocalReply(text, analysis, expert));
+      }, 420);
+    }
+  }
+
+  function setSending(on) {
+    var btn = $("#btnSend");
+    btn.disabled = on;
+    btn.classList.toggle("loading", on);
+    btn.querySelector(".btn-label").textContent = on ? "体会中" : "发送";
+  }
+
+  function voiceOpts() { return { uri: state.voice.uri, rate: state.voice.rate, pitch: state.voice.pitch }; }
+
+  function autoGrow() {
+    var ta = $("#chatInput");
+    ta.style.height = "auto";
+    ta.style.height = Math.min(ta.scrollHeight, 140) + "px";
+  }
+
+  /* ============================================================
+     专家库
+     ============================================================ */
+  function renderSchoolFilters() {
+    var schools = ["全部"].concat(window.EXPERT_SCHOOLS || []).concat(["自定义·蒸馏"]);
+    $("#schoolFilters").innerHTML = schools.map(function (s) {
+      return '<button class="sf' + (s === currentSchool ? " active" : "") + '" data-school="' + esc(s) + '">' + esc(s) + "</button>";
+    }).join("");
+  }
+
+  function renderExperts() {
+    renderSchoolFilters();
+    var kw = ($("#expertSearch").value || "").trim().toLowerCase();
+    var list = allExperts().filter(function (e) {
+      if (currentSchool === "自定义·蒸馏") { if (e.source !== "distilled") return false; }
+      else if (currentSchool !== "全部") { if (e.school !== currentSchool) return false; }
+      if (!kw) return true;
+      var hay = [e.name, e.school, e.oneLine, e.stance, (e.tags || []).join(" "), (e.bestFor || []).join(" ")].join(" ").toLowerCase();
+      return hay.indexOf(kw) !== -1;
+    });
+
+    $("#expertCount").textContent = "共 " + allExperts().length + " 位（内置 " + SEED.length + " · 自定义 " + state.customExperts.length + "）";
+    $("#expertEmpty").hidden = list.length > 0;
+    $("#expertGrid").innerHTML = list.map(function (e) {
+      var isCur = e.id === state.currentExpertId;
+      var isMine = e.source === "distilled";
+      return '<div class="expert-card">' +
+        '<div class="ec-head"><div class="ec-av">' + initial(e.name) + '</div>' +
+        '<div><div class="ec-name">' + esc(e.name) + '</div>' +
+        '<div class="ec-sub">' + esc(e.school || "") + (e.era ? " · " + esc(e.era) : "") + "</div></div></div>" +
+        '<div class="ec-oneline">' + esc(e.oneLine || e.stance || "借 TA 的视角陪你聊聊。") + "</div>" +
+        '<div class="ec-tags">' + (e.tags || e.bestFor || []).slice(0, 3).map(function (t) { return '<span class="t">' + esc(t) + "</span>"; }).join("") + "</div>" +
+        '<div class="ec-foot">' +
+        '<span class="src">' + (isMine ? "我的蒸馏" : "基于公开理论提炼") + "</span>" +
+        '<span style="display:flex;gap:8px">' +
+        (isMine ? '<button class="linkbtn danger" data-del="' + esc(e.id) + '">删除</button>' : "") +
+        '<button class="btn primary mini" data-use="' + esc(e.id) + '">' + (isCur ? "当前视角" : "用它陪伴") + "</button>" +
+        "</span></div></div>";
+    }).join("");
+  }
+
+  function useExpert(id) {
+    state.currentExpertId = id; save();
+    var e = findExpert(id);
+    renderSideExpert(); renderExperts();
+    switchView("chat");
+    toast((e ? e.name : "通用陪伴") + " 已就位，开始聊聊吧");
+    setTimeout(function () { var i = $("#chatInput"); if (i) i.focus(); }, 200);
+  }
+
+  /* ============================================================
+     女娲蒸馏
+     ============================================================ */
+  function renderDistillHint() {
+    $("#distillHint").textContent = aiReady()
+      ? "AI 已接入。语料越真实，蒸馏出的陪伴视角越像 TA。"
+      : "蒸馏需要 AI 接口：先点左下「AI 接口配置」填入 Key；没配置时也可以直接在专家库挑一个内置视角。";
+  }
+  function updateCorpusChip() {
+    var n = ($("#dCorpus").value || "").replace(/\s/g, "").length;
+    $("#corpusChip").textContent = n + " 字";
+  }
+
+  function setDistillLoading(on) {
+    var b = $("#btnDistill");
+    b.disabled = on; b.classList.toggle("loading", on);
+    b.querySelector(".btn-label").textContent = on ? "蒸馏中" : "开始蒸馏";
+  }
+
+  function runDistill() {
+    var name = $("#dName").value.trim();
+    var corpus = $("#dCorpus").value.trim();
+    if (!name) { toast("先给这个人物起个名字", "err"); $("#dName").focus(); return; }
+    if (corpus.replace(/\s/g, "").length < 40) { toast("语料太少了，至少 40 字，最好 800 字以上", "err"); $("#dCorpus").focus(); return; }
+    if (!aiReady()) { toast("蒸馏需要 AI 接口：先在左下配置 Key，或去专家库选内置视角", "err"); return; }
+
+    var meta = {
+      id: uid("dx"), name: name,
+      identity: $("#dIdentity").value.trim(),
+      school: "自定义·蒸馏",
+      corpus: corpus,
+      bestFor: $("#dBestFor").value.trim(),
+      createdAt: Date.now()
+    };
+    setDistillLoading(true);
+    $("#distillResultCard").hidden = false;
+    $("#distillResultCard").innerHTML = '<div class="mode-hint">正在把 TA 的陪伴方式提炼成一张卡…</div>';
+
+    Engine.distillExpert(meta, state.settings, $("#dDepth").value).then(function (expert) {
+      if (meta.bestFor) {
+        expert.bestFor = meta.bestFor.split(/[、,，\s]+/).filter(Boolean).concat(expert.bestFor || []);
+      }
+      if (meta.identity && /咨询|治疗|心理|流派/.test(meta.identity)) expert.school = meta.identity.slice(0, 10) || expert.school;
+      state.customExperts.unshift(expert);
+      save();
+      renderDistillResult(expert);
+      renderDistillHint();
+      toast("蒸馏完成，人物卡已存入「自定义·蒸馏」");
+    }).catch(function (err) {
+      $("#distillResultCard").innerHTML = '<div class="mode-hint">蒸馏失败：' + esc(err && err.message ? err.message : "未知错误") + "。可稍后重试。</div>";
+      toast("蒸馏失败：" + (err && err.message ? err.message : ""), "err");
+    }).finally(function () { setDistillLoading(false); });
+  }
+
+  function renderDistillResult(e) {
+    var h = '<div class="preview-card"><div class="pv-head"><div class="pv-av">' + initial(e.name) + "</div>" +
+      '<div><h3>' + esc(e.name) + '</h3><div class="pv-sub">' + esc(e.school || "自定义·蒸馏") + (e.corpusChars ? " · 语料 " + e.corpusChars + " 字" : "") + " · 基于语料蒸馏</div></div></div>";
+    if (e.oneLine) h += '<div class="preview-sec"><h4>一句话信条</h4><p>' + esc(e.oneLine) + "</p></div>";
+    if (e.stance) h += '<div class="preview-sec"><h4>核心立场</h4><p>' + esc(e.stance) + "</p></div>";
+    if (e.mentalModels && e.mentalModels.length) {
+      h += '<div class="preview-sec"><h4>心智模型</h4><ul>' + e.mentalModels.map(function (m) { return "<li><b>" + esc(m.name) + "</b>：" + esc(m.desc) + "</li>"; }).join("") + "</ul></div>";
+    }
+    if (e.askStyle && e.askStyle.length) {
+      h += '<div class="preview-sec"><h4>惯用提问</h4><ul>' + e.askStyle.map(function (q) { return "<li>" + esc(q) + "</li>"; }).join("") + "</ul></div>";
+    }
+    if (e.voice && e.voice.signature && e.voice.signature.length) {
+      h += '<div class="preview-sec"><h4>语言指纹</h4><p>' + e.voice.signature.map(esc).join("、") + (e.voice.taboo && e.voice.taboo.length ? "（绝不说：" + e.voice.taboo.map(esc).join("、") + "）" : "") + "</p></div>";
+    }
+    if (e.antiPatterns && e.antiPatterns.length) {
+      h += '<div class="preview-sec"><h4>反感</h4><p>' + e.antiPatterns.map(esc).join("；") + "</p></div>";
+    }
+    h += '<div class="composer-foot" style="margin-top:16px"><button class="btn primary full" data-use="' + esc(e.id) + '">用它陪我聊聊</button></div></div>';
+    $("#distillResultCard").innerHTML = h;
+  }
+
+  /* ============================================================
+     会话回看
+     ============================================================ */
+  function renderHistory() {
+    var list = state.sessions.slice().sort(function (a, b) { return (b.updatedAt || 0) - (a.updatedAt || 0); });
+    $("#sessionEmpty").hidden = list.length > 0;
+    $("#sessionList").innerHTML = list.map(function (s) {
+      var turn = s.messages.filter(function (m) { return m.role === "user"; }).length;
+      var sum = Engine.summarizeConversation(s.messages);
+      return '<div class="session-item' + (s.id === state.activeSessionId ? " active" : "") + '" data-sid="' + esc(s.id) + '">' +
+        '<div class="si-title">' + esc(s.title || "新的对话") + "</div>" +
+        '<div class="si-meta"><span>' + turn + " 轮 · " + esc(sum.dominantEmotion) + "</span><span>" + fmtDate(s.updatedAt) + "</span></div></div>";
+    }).join("");
+    var active = currentSession();
+    if (active && active.messages.length) renderSessionDetail(active);
+    else $("#sessionDetail").innerHTML = '<div class="detail-empty"><h3>选择左侧的一段对话</h3><p>回看当时的情绪走向，以及你走过了哪些心情。</p></div>';
+  }
+
+  function renderSessionDetail(s) {
+    var sum = Engine.summarizeConversation(s.messages);
+    var h = '<div class="sd-head"><div><span class="eyebrow">REPLAY</span><h2 style="margin:6px 0 0;font-size:16px">' + esc(s.title || "新的对话") + "</h2></div>" +
+      '<button class="linkbtn danger" data-del-session="' + esc(s.id) + '">删除这段</button></div>';
+    h += '<div class="sd-summary">' +
+      '<div class="sd-stat"><div class="k">对话轮次</div><div class="v">' + sum.turns + " 轮</div></div>" +
+      '<div class="sd-stat"><div class="k">主导情绪</div><div class="v">' + esc(sum.dominantEmotion) + "</div></div>" +
+      '<div class="sd-stat"><div class="k">情绪走向</div><div class="v">' + esc(sum.trend) + "</div></div>" +
+      "</div>";
+    h += '<div class="sd-msgs">' + s.messages.map(function (m, i) { return messageHtml(m, i, false); }).join("") + "</div>";
+    $("#sessionDetail").innerHTML = h;
+  }
+
+  function openSession(id) {
+    state.activeSessionId = id; save();
+    renderHistory();
+  }
+  function deleteSession(id) {
+    if (!confirm("删除这段对话记录？删除后无法恢复。")) return;
+    state.sessions = state.sessions.filter(function (s) { return s.id !== id; });
+    if (state.activeSessionId === id) state.activeSessionId = state.sessions.length ? state.sessions[0].id : null;
+    save();
+    renderHistory();
+    toast("已删除");
+  }
+
+  /* ============================================================
+     语音设置
+     ============================================================ */
+  function populateVoices() {
+    var voices = TTS.listVoices();
+    var zh = voices.filter(function (v) { return /^zh/i.test(v.lang); });
+    var use = zh.length ? zh : voices;
+    var sel = $("#voiceSelect");
+    if (!use.length) {
+      sel.innerHTML = '<option value="">（未检测到可用音色）</option>';
+      $("#voiceEmptyHint").hidden = false;
+      return;
+    }
+    $("#voiceEmptyHint").hidden = zh.length > 0;
+    sel.innerHTML = use.map(function (v) {
+      return '<option value="' + esc(v.voiceURI) + '">' + esc(v.name) + " · " + esc(v.lang) + "</option>";
+    }).join("");
+    if (state.voice.uri) sel.value = state.voice.uri;
+    if (!sel.value) sel.value = use[0].voiceURI;
+  }
+
+  function openVoice() {
+    populateVoices();
+    $("#voiceRate").value = state.voice.rate || 1;
+    $("#voicePitch").value = state.voice.pitch || 1;
+    $("#voiceRateVal").textContent = (state.voice.rate || 1).toFixed(2).replace(/0$/, "") + "×";
+    $("#voicePitchVal").textContent = (state.voice.pitch || 1).toFixed(2);
+    $("#voiceAuto").checked = !!state.voice.auto;
+    $("#voiceModal").hidden = false;
+  }
+  function saveVoice() {
+    state.voice = {
+      uri: $("#voiceSelect").value,
+      rate: num($("#voiceRate").value) || 1,
+      pitch: num($("#voicePitch").value) || 1,
+      auto: $("#voiceAuto").checked
+    };
+    save();
+    $("#voiceModal").hidden = true;
+    toast("语音设置已保存");
+  }
+  function testVoice() {
+    var text = "你好，我在这里。你可以慢慢说，我会认真听。";
+    var ok = TTS.speak(text, { uri: $("#voiceSelect").value, rate: num($("#voiceRate").value) || 1, pitch: num($("#voicePitch").value) || 1 });
+    if (!ok) toast("当前浏览器不支持语音合成", "err");
+  }
+
+  /* ============================================================
+     设置 / 危机
+     ============================================================ */
+  function openSettings() {
+    var s = state.settings;
+    $("#setProvider").value = s.provider || "custom";
+    $("#setBaseUrl").value = s.baseUrl || "";
+    $("#setModel").value = s.model || "";
+    $("#setKey").value = s.apiKey || "";
+    $("#setPersist").checked = s.persistKey !== false;
+    $("#testStatus").textContent = ""; $("#testStatus").className = "modal-status";
+    $("#settingsModal").hidden = false;
+  }
+  function saveSettings() {
+    var s = {
+      provider: $("#setProvider").value,
+      baseUrl: $("#setBaseUrl").value.trim(),
+      model: $("#setModel").value.trim(),
+      apiKey: $("#setKey").value.trim(),
+      persistKey: $("#setPersist").checked
+    };
+    if (s.apiKey && (!s.baseUrl || !s.model)) { toast("填了 Key 就要同时填 Base URL 和模型名", "err"); return; }
+    if (s.baseUrl && !/^https?:\/\//i.test(s.baseUrl)) { toast("Base URL 要以 http:// 或 https:// 开头", "err"); return; }
+    state.settings = s; save(); renderStatus();
+    $("#settingsModal").hidden = true;
+    toast(s.apiKey ? "已切到 AI 陪伴模式" : "已保存，当前为本地共情模式");
+  }
+  function testAI() {
+    var s = {
+      baseUrl: $("#setBaseUrl").value.trim(), model: $("#setModel").value.trim(), apiKey: $("#setKey").value.trim()
+    };
+    var st = $("#testStatus");
+    if (!s.apiKey || !s.baseUrl || !s.model) { st.textContent = "三项都要填：Base URL、模型、Key。"; st.className = "modal-status err"; return; }
+    st.textContent = "正在连接…"; st.className = "modal-status";
+    $("#btnTestAI").disabled = true;
+    Engine.testConnection(s).then(function () {
+      st.textContent = "连接成功，保存后即可启用 AI 陪伴。"; st.className = "modal-status ok";
+    }).catch(function (e) {
+      st.textContent = "失败：" + (e && e.message ? e.message : "未知错误") + "（若为跨域错误，请换支持浏览器直连的服务商）";
+      st.className = "modal-status err";
+    }).finally(function () { $("#btnTestAI").disabled = false; });
+  }
+
+  function showCrisis() { $("#crisisModal").hidden = false; }
+
+  /* ============================================================
+     备份
+     ============================================================ */
+  function exportData() {
+    var data = JSON.parse(JSON.stringify(state));
+    data.settings.apiKey = "";
+    data.exportedAt = new Date().toISOString();
+    var blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+    var a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "xinyu-backup-" + new Date().toISOString().slice(0, 10) + ".json";
+    document.body.appendChild(a); a.click(); document.body.removeChild(a);
+    setTimeout(function () { URL.revokeObjectURL(a.href); }, 2000);
+    toast("已导出（不含 API Key）");
+  }
+  function importData(file) {
+    var reader = new FileReader();
+    reader.onload = function () {
+      try {
+        var p = JSON.parse(String(reader.result));
+        if (!p || !Array.isArray(p.sessions)) throw new Error("格式不对");
+        if (!confirm("导入会覆盖当前对话、自定义人物与设置，继续？")) return;
+        var imported = defaultState();
+        imported.sessions = p.sessions;
+        imported.customExperts = Array.isArray(p.customExperts) ? p.customExperts : [];
+        imported.currentExpertId = p.currentExpertId || "";
+        imported.activeSessionId = p.activeSessionId || null;
+        imported.view = VIEW_META[p.view] ? p.view : "chat";
+        imported.voice = Object.assign(imported.voice, p.voice || {});
+        imported.settings = Object.assign(imported.settings, state.settings);
+        state = imported; save(); bootUI();
+        toast("导入完成");
+      } catch (e) { toast("导入失败：文件不是心语备份", "err"); }
+    };
+    reader.readAsText(file);
+  }
+
+  /* ============================================================
+     事件绑定
+     ============================================================ */
+  function bindEvents() {
+    $$(".nav-item").forEach(function (b) {
+      b.addEventListener("click", function () { switchView(b.dataset.view); });
+    });
+
+    $("#btnSend").addEventListener("click", sendMessage);
+    $("#chatInput").addEventListener("input", autoGrow);
+    $("#chatInput").addEventListener("keydown", function (e) {
+      if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendMessage(); }
+    });
+    $("#chatStarters").addEventListener("click", function (e) {
+      var b = e.target.closest("[data-starter]");
+      if (!b) return;
+      $("#chatInput").value = b.dataset.starter;
+      autoGrow(); $("#chatInput").focus();
+    });
+    $("#btnNewChat").addEventListener("click", function () { newSession(); switchView("chat"); toast("已开启新对话"); setTimeout(function(){ $("#chatInput").focus(); }, 150); });
+
+    $("#chatStream").addEventListener("click", function (e) {
+      var b = e.target.closest("[data-act]");
+      if (!b) return;
+      var s = currentSession(); if (!s) return;
+      var m = s.messages[+b.dataset.idx]; if (!m) return;
+      if (b.dataset.act === "speak") {
+        var ok = TTS.speak(m.text, voiceOpts());
+        if (!ok) toast("当前浏览器不支持语音合成", "err");
+      } else if (b.dataset.act === "copy") {
+        copyText(m.text);
+      }
+    });
+
+    $("#btnMic").addEventListener("click", startMic);
+    $("#btnPickExpert").addEventListener("click", function () { switchView("experts"); });
+    $("#btnChangeExpert").addEventListener("click", function () { switchView("experts"); });
+    $("#btnGoExperts").addEventListener("click", function () { switchView("experts"); });
+
+    $("#expertSearch").addEventListener("input", renderExperts);
+    $("#schoolFilters").addEventListener("click", function (e) {
+      var b = e.target.closest("[data-school]");
+      if (!b) return;
+      currentSchool = b.dataset.school;
+      renderExperts();
+    });
+    $("#expertGrid").addEventListener("click", function (e) {
+      var use = e.target.closest("[data-use]");
+      if (use) { useExpert(use.dataset.use); return; }
+      var del = e.target.closest("[data-del]");
+      if (del) {
+        if (!confirm("删除这张自定义人物卡？")) return;
+        state.customExperts = state.customExperts.filter(function (x) { return x.id !== del.dataset.del; });
+        if (state.currentExpertId === del.dataset.del) state.currentExpertId = "";
+        save(); renderExperts(); toast("已删除");
+      }
+    });
+
+    $("#dCorpus").addEventListener("input", updateCorpusChip);
+    $("#btnDistill").addEventListener("click", runDistill);
+    $("#distillResultCard").addEventListener("click", function (e) {
+      var use = e.target.closest("[data-use]");
+      if (use) useExpert(use.dataset.use);
+    });
+
+    $("#btnNewSession").addEventListener("click", function () { newSession(); switchView("chat"); });
+    $("#sessionList").addEventListener("click", function (e) {
+      var it = e.target.closest("[data-sid]");
+      if (it) openSession(it.dataset.sid);
+    });
+    $("#sessionDetail").addEventListener("click", function (e) {
+      var del = e.target.closest("[data-del-session]");
+      if (del) deleteSession(del.dataset.delSession || del.getAttribute("data-del-session"));
+    });
+
+    $("#btnVoice").addEventListener("click", openVoice);
+    $("#voiceRate").addEventListener("input", function () { $("#voiceRateVal").textContent = num(this.value).toFixed(2).replace(/0$/, "") + "×"; });
+    $("#voicePitch").addEventListener("input", function () { $("#voicePitchVal").textContent = num(this.value).toFixed(2); });
+    $("#btnVoiceTest").addEventListener("click", testVoice);
+    $("#btnStopVoice").addEventListener("click", function () { TTS.stop(); });
+    $("#btnSaveVoice").addEventListener("click", saveVoice);
+    $$("[data-vclose]").forEach(function (el) { el.addEventListener("click", function () { TTS.stop(); $("#voiceModal").hidden = true; }); });
+
+    $("#btnSettings").addEventListener("click", openSettings);
+    $("#btnSaveSettings").addEventListener("click", saveSettings);
+    $("#btnTestAI").addEventListener("click", testAI);
+    $("#setProvider").addEventListener("change", function () {
+      var p = PROVIDERS[this.value];
+      if (p) { $("#setBaseUrl").value = p.baseUrl; $("#setModel").value = p.model; }
+    });
+    $$("[data-close]").forEach(function (el) { el.addEventListener("click", function () { $("#settingsModal").hidden = true; }); });
+
+    $$("[data-cclose]").forEach(function (el) { el.addEventListener("click", function () { $("#crisisModal").hidden = true; }); });
+    $("#btnCrisisContinue").addEventListener("click", function () { $("#crisisModal").hidden = true; $("#chatInput").focus(); });
+
+    $("#btnExport").addEventListener("click", exportData);
+    $("#btnImport").addEventListener("click", function () { $("#fileImport").click(); });
+    $("#fileImport").addEventListener("change", function () { if (this.files && this.files[0]) { importData(this.files[0]); this.value = ""; } });
+
+    document.addEventListener("keydown", function (e) {
+      if (e.key === "Escape") {
+        if (!$("#settingsModal").hidden) $("#settingsModal").hidden = true;
+        if (!$("#voiceModal").hidden) { TTS.stop(); $("#voiceModal").hidden = true; }
+        if (!$("#crisisModal").hidden) $("#crisisModal").hidden = true;
+      }
+    });
+
+    if (window.speechSynthesis) {
+      try { window.speechSynthesis.onvoiceschanged = function () { if (!$("#voiceModal").hidden) populateVoices(); }; } catch (e) {}
+    }
+  }
+
+  function copyText(text) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(function () { toast("已复制"); }).catch(function () { fallbackCopy(text); });
+    } else fallbackCopy(text);
+  }
+  function fallbackCopy(text) {
+    try {
+      var ta = document.createElement("textarea");
+      ta.value = text; ta.style.position = "fixed"; ta.style.opacity = "0";
+      document.body.appendChild(ta); ta.select(); document.execCommand("copy"); document.body.removeChild(ta);
+      toast("已复制");
+    } catch (e) { toast("复制失败", "err"); }
+  }
+
+  /* 语音输入（可选增强，Chrome/Edge） */
+  var recog = null, recording = false;
+  function startMic() {
+    var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SR) { toast("当前浏览器不支持语音输入，可换 Chrome / Edge", "err"); return; }
+    if (recording) { try { recog.stop(); } catch (e) {} return; }
+    try {
+      recog = new SR();
+      recog.lang = "zh-CN"; recog.interimResults = true; recog.continuous = false;
+      recording = true; $("#btnMic").classList.add("recording");
+      var base = $("#chatInput").value;
+      recog.onresult = function (ev) {
+        var txt = "";
+        for (var i = ev.resultIndex; i < ev.results.length; i++) txt += ev.results[i][0].transcript;
+        $("#chatInput").value = base + txt; autoGrow();
+      };
+      recog.onerror = function () { toast("语音识别出错，可重试或直接打字", "err"); };
+      recog.onend = function () { recording = false; $("#btnMic").classList.remove("recording"); };
+      recog.start();
+    } catch (e) { recording = false; $("#btnMic").classList.remove("recording"); toast("语音输入启动失败", "err"); }
+  }
+
+  /* ============================================================
+     启动
+     ============================================================ */
+  function bootUI() {
+    renderStatus();
+    renderSchoolFilters();
+    renderChat();
+    renderEmotion();
+    renderSideExpert();
+    renderDistillHint();
+    switchView(state.view || "chat");
+  }
+
+  function seedDemoChat() {
+    if (state.sessions.length) { switchView("chat"); return; }
+    var expert = SEED.filter(function (e) { return e.id === "rogers"; })[0];
+    state.currentExpertId = expert ? expert.id : "";
+    var s = newSession();
+    s.title = "最近总觉得很累，又不敢停下来";
+    var u1 = "最近总是很累，明明什么都没做也提不起劲。晚上还会想很多，觉得自己好像哪里都不对。";
+    var a1 = Engine.analyzeEmotion(u1);
+    s.messages.push({ role: "user", text: u1, at: Date.now() - 60000, analysis: a1 });
+    var local = Engine.buildLocalReply(u1, a1, expert);
+    s.messages.push({ role: "assistant", text: local.text, at: Date.now() - 55000, source: "local", expertName: expert ? expert.name : "", question: local.question, questionFrom: local.questionFrom });
+    var u2 = "嗯…可能是怕一停下来，就发现其实我并没有那么重要吧。";
+    var a2 = Engine.analyzeEmotion(u2);
+    s.messages.push({ role: "user", text: u2, at: Date.now() - 30000, analysis: a2 });
+    s.messages.push({ role: "assistant", text: "能说出这句话，其实需要很大的勇气。\n「怕自己没那么重要」——这份担心，是从什么时候开始跟着你的？", at: Date.now() - 25000, source: "local", expertName: expert ? expert.name : "" });
+    s.updatedAt = Date.now();
+    save();
+    switchView("chat");
+  }
+
+  function runDemo(mode) {
+    if (mode === "chat" || mode === "chat-demo") { seedDemoChat(); return; }
+    if (mode === "experts") { switchView("experts"); return; }
+    if (mode === "distill") { switchView("distill"); return; }
+    if (mode === "history") { seedDemoChat(); switchView("history"); return; }
+    seedDemoChat();
+  }
+
+  function init() {
+    state = loadState();
+    bindEvents();
+    bootUI();
+    var demo = null;
+    try { demo = new URLSearchParams(location.search).get("demo"); } catch (e) {}
+    if (demo) { runDemo(demo); return; }
+    if (!state.sessions.length) {
+      setTimeout(function () { toast("第一次来？点下面的示例说说，或直接开始聊。"); }, 700);
+    }
+  }
+
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);
+  else init();
+})();
