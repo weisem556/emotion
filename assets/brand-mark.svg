@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-labelledby="title desc">
+  <title id="title">听屿品牌图标</title>
+  <desc id="desc">一段声音波形抵达安静的岛屿落点，象征情绪被听见，也有地方靠岸。</desc>
+  <defs>
+    <linearGradient id="bg" x1="9" y1="6" x2="55" y2="60" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#26182e"/>
+      <stop offset="1" stop-color="#100c15"/>
+    </linearGradient>
+    <linearGradient id="signal" x1="14" y1="30" x2="49" y2="31" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#fff7f2"/>
+      <stop offset=".64" stop-color="#f3e4e2"/>
+      <stop offset="1" stop-color="#ffb080"/>
+    </linearGradient>
+    <linearGradient id="wave" x1="23" y1="43" x2="44" y2="32" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#ff8e72"/>
+      <stop offset="1" stop-color="#ffbd7b"/>
+    </linearGradient>
+    <filter id="glow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="2.4"/>
+    </filter>
+  </defs>
+  <rect width="64" height="64" rx="15" fill="url(#bg)"/>
+  <circle cx="47" cy="13" r="10" fill="#ff9f76" opacity=".13"/>
+  <circle cx="14" cy="52" r="12" fill="#b9a7ff" opacity=".1"/>
+
+  <path d="M13.5 31.5c4.7-10.8 10.7-10.8 15.4 0s10.7 10.8 15.4 0c2.1-4.8 4.7-5.9 7.8-4.4" fill="none" stroke="#ff9f76" stroke-width="7" stroke-linecap="round" opacity=".2" filter="url(#glow)"/>
+  <path d="M13.5 31.5c4.7-10.8 10.7-10.8 15.4 0s10.7 10.8 15.4 0c2.1-4.8 4.7-5.9 7.8-4.4" fill="none" stroke="url(#signal)" stroke-width="4.4" stroke-linecap="round"/>
+  <circle cx="51.6" cy="43.7" r="3.3" fill="url(#wave)"/>
+  <path d="M12.5 48.2c5.2-2.3 10.4 2.7 15.6.4 5.2-2.3 10.4-2.3 15.6 0 3.5 1.5 6.7.7 9.4-1.2" fill="none" stroke="#b9a7ff" stroke-width="2.25" stroke-linecap="round" opacity=".86"/>
+</svg>
