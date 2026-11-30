@@ -1,0 +1,317 @@
+/* ============================================================
+   心语 Companion · 互动伙伴「鸭鸭」（物理版）
+   - 拖拽跟随 + 惯性 + 弹簧回位 + 甩动旋转 + 双击抛起 + 揉捏
+   - 点击弹跳、表情、台词气泡、TTS、情绪联动
+   - rAF 只在有运动时运行（静止即停，省电）
+   ============================================================ */
+
+(function (global) {
+  "use strict";
+
+  var LINES = {
+    idle: ["嗨，我是鸭鸭。戳我一下试试？", "哼，才不是在等你呢。", "今天也辛苦了。", "摸鱼也要记得喝水。", "再戳，我就要生气啦（才没有）。", "抱一下，充电五分钟。", "你慢慢说，我不着急。"],
+    concern: ["我在呢，慢慢说。", "难受的时候，不用逞强。", "先靠我一会儿吧。", "要不要先深呼吸一下？", "你已经很努力了。"],
+    happy: ["嘿，你刚刚在发光。", "替你开心！", "这个要记下来～", "我也想笑。", "今天也要这样。"],
+    shy: ["别、别一直看啦…", "再戳就要收钱咯。", "我、我才没有脸红。"],
+    sleepy: ["呼…让我眯一会儿。", "zzz…", "五分钟，就五分钟。"],
+    drag: ["放我下来啦～", "喂喂，晕了晕了。", "我自己会走！", "轻一点，轻一点！"],
+    pinch: ["呀，别捏我啦！", "我、我不是橡皮泥…", "再捏就变形了！"]
+  };
+
+  function pick(arr) { return arr[Math.floor(Math.random() * arr.length)]; }
+  function clamp(n, a, b) { return Math.min(b, Math.max(a, n)); }
+
+  function duckSvg() {
+    return [
+      '<svg class="duck" data-mood="idle" viewBox="0 0 220 220" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">',
+      '<ellipse class="m-ground" cx="110" cy="198" rx="40" ry="8" fill="#000" opacity="0.12"/>',
+      '<ellipse cx="90" cy="188" rx="17" ry="8" fill="#ff9f43"/>',
+      '<ellipse cx="130" cy="188" rx="17" ry="8" fill="#ff9f43"/>',
+      '<path class="m-body" d="M110 62 C150 62 170 92 170 128 C170 166 146 192 110 192 C74 192 50 166 50 128 C50 92 70 62 110 62 Z" fill="#fbf9f6"/>',
+      '<path d="M62 150 C86 166 134 166 158 150 L154 182 C128 194 92 194 66 182 Z" fill="#6d7c3e"/>',
+      '<path d="M110 162 L110 190" stroke="#5a6733" stroke-width="3" opacity="0.5"/>',
+      '<path d="M170 150 q15 -3 17 8 q-13 4 -17 -8 Z" fill="#f1ece6"/>',
+      '<path d="M80 138 q26 -12 58 2" stroke="#efe9e3" stroke-width="13" fill="none" stroke-linecap="round"/>',
+      '<path d="M140 141 q-24 -14 -58 -2" stroke="#fbf9f6" stroke-width="12" fill="none" stroke-linecap="round"/>',
+      '<path d="M96 67 q14 10 28 0" stroke="#e6dfd8" stroke-width="3" fill="none"/>',
+      '<circle class="m-head" cx="110" cy="78" r="46" fill="#fbf9f6"/>',
+      '<path d="M104 33 q-2 -16 8 -24 q-2 12 8 16" fill="none" stroke="#fbf9f6" stroke-width="6" stroke-linecap="round"/>',
+      '<ellipse class="m-cheek m-cheek-l" cx="80" cy="92" rx="9" ry="6" fill="#ff9fb5"/>',
+      '<ellipse class="m-cheek m-cheek-r" cx="140" cy="92" rx="9" ry="6" fill="#ff9fb5"/>',
+      '<path class="m-beak" d="M96 88 q14 -7 28 0 q-6 13 -14 13 q-8 0 -14 -13 Z" fill="#ff9f43"/>',
+      '<path d="M100 97 q10 4 20 0" stroke="#df7f22" stroke-width="2" fill="none" opacity="0.6"/>',
+      '<g class="m-eyes m-eyes-closed" fill="none" stroke="#2a2230" stroke-width="4" stroke-linecap="round"><path d="M84 79 q7 -6 14 0"/><path d="M122 79 q7 -6 14 0"/></g>',
+      '<g class="m-eyes m-eyes-open" fill="#2a2230"><ellipse cx="91" cy="78" rx="4.2" ry="5.4"/><ellipse cx="129" cy="78" rx="4.2" ry="5.4"/></g>',
+      '<g class="m-eyes m-eyes-happy" fill="none" stroke="#2a2230" stroke-width="4" stroke-linecap="round"><path d="M84 81 q7 -8 14 0"/><path d="M122 81 q7 -8 14 0"/></g>',
+      '<g class="m-eyes m-eyes-concern" fill="none" stroke="#2a2230" stroke-width="4" stroke-linecap="round"><path d="M84 74 q7 6 14 0"/><path d="M122 74 q7 6 14 0"/></g>',
+      '<g class="m-zzz" fill="#b9a7ff" font-family="monospace" font-size="14"><text x="150" y="52">z</text><text x="162" y="40" font-size="11">z</text></g>',
+      '</svg>'
+    ].join("");
+  }
+
+  var instances = [];
+  var raf = null;
+
+  function loop() {
+    var alive = false;
+    for (var i = 0; i < instances.length; i++) {
+      if (instances[i].tick()) alive = true;
+    }
+    raf = alive ? global.requestAnimationFrame(loop) : null;
+  }
+  function kick() {
+    if (!raf) raf = global.requestAnimationFrame(loop);
+  }
+
+  function Mascot(root, opts) {
+    opts = opts || {};
+    this.root = root;
+    this.big = !!opts.big;
+    this.mood = "idle";
+    this.px = 0; this.py = 0; this.vx = 0; this.vy = 0;
+    this.rot = 0; this.spin = 0;
+    this.dragging = false; this._justDragged = false;
+    this._moving = false;
+    this._audio = null; this._lastLine = "";
+    root.classList.add("mascot");
+    root.innerHTML = '<div class="mascot-obj"><div class="duck-wrap">' + duckSvg() + "</div>" +
+      '<div class="mascot-bubble" hidden><span class="mb-text"></span><button class="mb-speak" type="button" title="朗读台词">🔊</button></div></div>';
+    this.obj = root.querySelector(".mascot-obj");
+    this.duck = root.querySelector(".duck");
+    this.wrap = root.querySelector(".duck-wrap");
+    this.bubble = root.querySelector(".mascot-bubble");
+    this.textEl = root.querySelector(".mb-text");
+    this.bind();
+    this.scheduleIdle();
+    var self = this;
+    if (this.big) setTimeout(function () { self.say(pick(LINES.idle)); }, 700);
+  }
+
+  Mascot.prototype.setMood = function (mood) {
+    this.mood = mood;
+    this.duck.setAttribute("data-mood", mood);
+  };
+
+  Mascot.prototype.say = function (text) {
+    if (!text) return;
+    this._lastLine = text;
+    this.textEl.textContent = text;
+    this.bubble.hidden = false;
+    this.bubble.classList.remove("show");
+    void this.bubble.offsetWidth;
+    this.bubble.classList.add("show");
+    clearTimeout(this._sayT);
+    var self = this;
+    this._sayT = setTimeout(function () {
+      self.bubble.classList.remove("show");
+      setTimeout(function () { if (!self.big) self.bubble.hidden = true; }, 320);
+    }, 4200);
+    return text;
+  };
+
+  Mascot.prototype.boop = function () {
+    try {
+      var AC = global.AudioContext || global.webkitAudioContext;
+      if (!AC) return;
+      if (!this._audio) this._audio = new AC();
+      var ctx = this._audio, t = ctx.currentTime;
+      var o = ctx.createOscillator(), g = ctx.createGain();
+      o.type = "sine";
+      o.frequency.setValueAtTime(520, t);
+      o.frequency.exponentialRampToValueAtTime(760, t + 0.09);
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(0.1, t + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.18);
+      o.connect(g); g.connect(ctx.destination);
+      o.start(t); o.stop(t + 0.2);
+    } catch (e) {}
+  };
+
+  Mascot.prototype.speak = function () {
+    if (!this._lastLine) return;
+    try {
+      if (!global.speechSynthesis) return;
+      global.speechSynthesis.cancel();
+      var u = new SpeechSynthesisUtterance(this._lastLine);
+      u.lang = "zh-CN"; u.rate = 1.05; u.pitch = 1.4;
+      var vs = global.speechSynthesis.getVoices().filter(function (v) { return /^zh/i.test(v.lang); });
+      if (vs[0]) u.voice = vs[0];
+      global.speechSynthesis.speak(u);
+    } catch (e) {}
+  };
+
+  Mascot.prototype.squash = function () {
+    var self = this;
+    this.duck.classList.remove("squash");
+    void this.duck.offsetWidth;
+    this.duck.classList.add("squash");
+    this.wrap.classList.remove("hop");
+    void this.wrap.offsetWidth;
+    this.wrap.classList.add("hop");
+    clearTimeout(this._sqT);
+    this._sqT = setTimeout(function () { self.duck.classList.remove("squash"); self.wrap.classList.remove("hop"); }, 720);
+  };
+
+  Mascot.prototype.poke = function (mood) {
+    var self = this;
+    var m = mood || (this.big ? "happy" : "curious");
+    this.squash();
+    this.setMood(m);
+    this.say(pick(LINES[m] || LINES.idle));
+    this.boop();
+    this.scheduleIdle();
+    clearTimeout(this._moodT);
+    this._moodT = setTimeout(function () { self.setMood("idle"); }, 2800);
+  };
+
+  Mascot.prototype.update = function () {
+    this.obj.style.transform = "translate(" + this.px.toFixed(1) + "px," + this.py.toFixed(1) + "px) rotate(" + this.rot.toFixed(2) + "deg)";
+  };
+
+  Mascot.prototype.tick = function () {
+    if (this.dragging) return false;
+    var d = Math.abs(this.px) + Math.abs(this.py);
+    var v = Math.abs(this.vx) + Math.abs(this.vy);
+    if (d < 0.3 && v < 0.3 && Math.abs(this.rot) < 0.2 && Math.abs(this.spin) < 0.2) {
+      if (this._moving) this.settle();
+      return false;
+    }
+    this.vx += -0.14 * this.px;
+    this.vy += -0.14 * this.py;
+    this.vx *= 0.84; this.vy *= 0.84;
+    this.px += this.vx; this.py += this.vy;
+    this.rot += -0.18 * this.rot + this.spin;
+    this.spin *= 0.88;
+    if (Math.abs(this.px) < 0.4) this.px = 0;
+    if (Math.abs(this.py) < 0.4) this.py = 0;
+    var sp = Math.min(1, (Math.abs(this.vx) + Math.abs(this.vy)) / 12);
+    this.wrap.style.transform = "scale(" + (1 + sp * 0.16).toFixed(3) + "," + (1 - sp * 0.12).toFixed(3) + ")";
+    this.update();
+    this._moving = true;
+    return true;
+  };
+
+  Mascot.prototype.settle = function () {
+    this.px = 0; this.py = 0; this.vx = 0; this.vy = 0;
+    this.rot = 0; this.spin = 0;
+    this.obj.style.transform = "";
+    this.wrap.style.transform = "";
+    this._moving = false;
+  };
+
+  Mascot.prototype.bind = function () {
+    var self = this;
+    this.root.addEventListener("click", function (ev) {
+      if (ev.target.closest(".mb-speak")) return;
+      if (self._justDragged) { self._justDragged = false; return; }
+      self.poke(self.big ? "happy" : "curious");
+    });
+    this.root.addEventListener("dblclick", function () {
+      self.squash();
+      self.vy = -10; self.vx = (Math.random() * 6 - 3); self.spin = (Math.random() * 10 - 5);
+      kick();
+      self.setMood("shy");
+      self.say(pick(LINES.shy));
+    });
+    var speakBtn = this.root.querySelector(".mb-speak");
+    if (speakBtn) speakBtn.addEventListener("click", function (ev) { ev.stopPropagation(); self.speak(); });
+
+    this.root.addEventListener("pointerdown", function (ev) {
+      if (ev.target.closest(".mb-speak")) return;
+      self.dragging = true; self._justDragged = false;
+      self._sx = ev.clientX; self._sy = ev.clientY;
+      self._bx = self.px; self._by = self.py;
+      self._lt = performance.now();
+      try { self.root.setPointerCapture(ev.pointerId); } catch (e) {}
+      self.pinTimer = setTimeout(function () {
+        if (self.dragging && !self._justDragged) {
+          self.wrap.style.transform = "scale(.9,.92)";
+          self.setMood("shy");
+          self.say(pick(LINES.pinch));
+        }
+      }, 520);
+      self.scheduleIdle();
+    });
+    this.root.addEventListener("pointermove", function (ev) {
+      if (!self.dragging) return;
+      var t = performance.now();
+      var dt = Math.max(8, t - self._lt);
+      var nx = self._bx + (ev.clientX - self._sx);
+      var ny = self._by + (ev.clientY - self._sy);
+      if (Math.abs(nx - self.px) + Math.abs(ny - self.py) > 4) self._justDragged = true;
+      self.vx = (nx - self.px) / dt * 16;
+      self.vy = (ny - self.py) / dt * 16;
+      self.px = nx; self.py = ny;
+      self.rot = clamp(self.vx * 1.1, -18, 18);
+      var sp = Math.min(1, (Math.abs(self.vx) + Math.abs(self.vy)) / 12);
+      self.wrap.style.transform = "scale(" + (1 + sp * 0.18).toFixed(3) + "," + (1 - sp * 0.13).toFixed(3) + ")";
+      self.update();
+      self._lt = t;
+    });
+    var end = function () {
+      if (!self.dragging) return;
+      self.dragging = false;
+      clearTimeout(self.pinTimer);
+      self.spin = self.rot * 0.09;
+      if (self._justDragged) { self.setMood("shy"); self.say(pick(LINES.drag)); }
+      kick();
+    };
+    this.root.addEventListener("pointerup", end);
+    this.root.addEventListener("pointercancel", end);
+  };
+
+  Mascot.prototype.scheduleIdle = function () {
+    clearTimeout(this._idleTimer);
+    var self = this;
+    this._idleTimer = setTimeout(function () {
+      if (self.dragging) { self.scheduleIdle(); return; }
+      self.setMood("sleepy");
+      if (self.big) self.say(pick(LINES.sleepy));
+      setTimeout(function () { self.setMood("idle"); }, 4200);
+    }, 15000);
+  };
+
+  function moodFromTag(t) {
+    if (!t) return null;
+    if (/悲伤|焦虑|羞耻|孤独|疲惫|恐惧|愤怒/.test(t)) return "concern";
+    if (/喜悦|希望/.test(t)) return "happy";
+    return "idle";
+  }
+
+  function watchChat() {
+    var stream = document.getElementById("chatStream");
+    if (!stream || !global.MutationObserver) return;
+    var timer = null;
+    var obs = new MutationObserver(function () {
+      clearTimeout(timer);
+      timer = setTimeout(function () {
+        var tags = stream.querySelectorAll(".msg.user .emo-tag-pill");
+        if (!tags.length) return;
+        var m = moodFromTag(tags[tags.length - 1].textContent || "");
+        if (!m) return;
+        instances.forEach(function (inst) { inst.setMood(m); });
+        var big = instances.filter(function (i) { return i.big; })[0];
+        if (big && m === "concern") big.say(pick(LINES.concern));
+        if (big && m === "happy") big.say(pick(LINES.happy));
+      }, 320);
+    });
+    obs.observe(stream, { childList: true, subtree: true });
+  }
+
+  function init() {
+    var stage = document.getElementById("mascotStage");
+    var fab = document.getElementById("mascotFab");
+    if (stage) instances.push(new Mascot(stage, { big: true }));
+    if (fab) instances.push(new Mascot(fab, { big: false }));
+    watchChat();
+  }
+
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);
+  else init();
+
+  global.Mascot = {
+    instances: instances,
+    poke: function (mood) { if (instances[0]) instances[0].poke(mood || "happy"); },
+    say: function (text) { if (instances[0]) instances[0].say(text); }
+  };
+})(window);

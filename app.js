@@ -13,7 +13,8 @@
     chat: { title: "陪伴对谈", sub: "说点什么吧。它会读懂你的情绪，在该深入的时候轻轻问你一句。" },
     experts: { title: "专家库", sub: "100 位心理学家的陪伴视角。挑一个，让 TA 陪你聊聊。" },
     distill: { title: "女娲蒸馏", sub: "把某个你欣赏的人，蒸馏成一个可以陪你对话的视角。" },
-    history: { title: "会话回看", sub: "回看走过的情绪，你会发现自己比想象中更有力量。" }
+    history: { title: "会话回看", sub: "回看走过的情绪，你会发现自己比想象中更有力量。" },
+    forge: { title: "对话工坊", sub: "从视频/文学学对话、蒸馏语言指纹、用「局子」把情感推到升华；工坊是内嵌的独立子应用。" }
   };
 
   var PROVIDERS = {
@@ -32,6 +33,7 @@
 
   var state = null;
   var currentSchool = "全部";
+  var currentCategory = "psychology";
 
   /* ---------------- 基础工具 ---------------- */
   function $(sel, root) { return (root || document).querySelector(sel); }
@@ -99,6 +101,7 @@
         persistKey: true
       },
       voice: { uri: "", rate: 1, pitch: 1, auto: false },
+      chatRef: { styleId: "", setpieceId: "", tone: "warm" },
       view: "chat"
     };
   }
@@ -117,6 +120,7 @@
         s.view = VIEW_META[p.view] ? p.view : "chat";
         if (p.settings && typeof p.settings === "object") s.settings = Object.assign(s.settings, p.settings);
         if (p.voice && typeof p.voice === "object") s.voice = Object.assign(s.voice, p.voice);
+        if (p.chatRef && typeof p.chatRef === "object") s.chatRef = Object.assign(s.chatRef, p.chatRef);
       }
       return s;
     } catch (e) { return defaultState(); }
@@ -168,7 +172,15 @@
     if (name === "experts") renderExperts();
     if (name === "distill") renderDistillHint();
     if (name === "history") renderHistory();
+    if (name === "forge") mountForge();
     window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  function mountForge() {
+    var f = $("#forgeFrame");
+    if (!f) return;
+    var want = "dialogue-forge/index.html";
+    if (!f.getAttribute("src") || f.getAttribute("src") === "about:blank") f.setAttribute("src", want);
   }
 
   function renderStatus() {
@@ -314,10 +326,54 @@
   }
   function removeTyping() { $$(".typing").forEach(function (el) { el.remove(); }); }
 
+  var TONES = [
+    { key: "warm", label: "温柔陪伴", hint: "先接住情绪，语气柔和、不评判、不催促；这是默认风格。" },
+    { key: "calm", label: "理性清晰", hint: "简短、有条理，少铺垫，直接点出关键与一个可思考的问题。" },
+    { key: "direct", label: "直白坦诚", hint: "不绕弯子，真诚说出你看到的，但仍保持尊重与温度。" },
+    { key: "poetic", label: "诗意留白", hint: "用意象、短句和留白表达，克制而有余味，不堆砌辞藻。" },
+    { key: "humor", label: "轻幽默", hint: "适度用轻松或自嘲化解紧绷，但不轻佻、不消解对方的痛苦。" },
+    { key: "philo", label: "哲思", hint: "借一点哲学视角（可控/不可控、意义、无常），把问题往更深处带一层。" },
+    { key: "action", label: "行动导向", hint: "在共情之后，给一个很小、马上能做的一步，不列长计划。" }
+  ];
+
+  function buildRefPayload() {
+    var out = { style: null, setpiece: null, tone: TONES[0] };
+    try {
+      out.tone = TONES.filter(function (t) { return t.key === (state.chatRef && state.chatRef.tone); })[0] || TONES[0];
+      if (state.chatRef && state.chatRef.styleId) {
+        out.style = (window.DialogueForgeLibrary || []).filter(function (x) { return x.id === state.chatRef.styleId; })[0] || null;
+      }
+      if (state.chatRef && state.chatRef.setpieceId) {
+        out.setpiece = ((window.DialogueForgeSeed || {}).setpieces || []).filter(function (x) { return x.id === state.chatRef.setpieceId; })[0] || null;
+      }
+    } catch (e) {}
+    return out;
+  }
+
+  function renderRefOptions() {
+    var toneSel = $("#refTone"), styleSel = $("#refStyle"), spSel = $("#refSetpiece");
+    if (!toneSel || !styleSel || !spSel) return;
+    var lib = window.DialogueForgeLibrary || [];
+    var sps = (window.DialogueForgeSeed || {}).setpieces || [];
+    toneSel.innerHTML = TONES.map(function (t) {
+      return '<option value="' + esc(t.key) + '">' + esc(t.label) + "</option>";
+    }).join("");
+    styleSel.innerHTML = '<option value="">不参照（默认共情）</option>' + lib.map(function (x) {
+      return '<option value="' + esc(x.id) + '">' + esc(x.title) + " · " + esc(x.author || "") + "</option>";
+    }).join("");
+    spSel.innerHTML = '<option value="">不参照</option>' + sps.map(function (x) {
+      return '<option value="' + esc(x.id) + '">' + esc(x.name) + " · " + esc(x.category || "") + "</option>";
+    }).join("");
+    toneSel.value = (state.chatRef && state.chatRef.tone) || "warm";
+    styleSel.value = (state.chatRef && state.chatRef.styleId) || "";
+    spSel.value = (state.chatRef && state.chatRef.setpieceId) || "";
+  }
+
   function sendMessage() {
     var input = $("#chatInput");
     var text = input.value.trim();
     if (!text) return;
+    window.__chatRef = buildRefPayload();
 
     var session = getOrCreateSession();
     var expert = currentExpert();
@@ -367,13 +423,13 @@
         finish(reply);
       }).catch(function (err) {
         removeTyping();
-        var local = Engine.buildLocalReply(text, analysis, expert);
+        var local = Engine.buildLocalReply(text, analysis, expert, { tone: state.chatRef.tone });
         toast("AI 调用失败，已回退本地共情：" + (err && err.message ? err.message : ""), "err");
         finish(local);
       });
     } else {
       setTimeout(function () {
-        finish(Engine.buildLocalReply(text, analysis, expert));
+        finish(Engine.buildLocalReply(text, analysis, expert, { tone: state.chatRef.tone }));
       }, 420);
     }
   }
@@ -396,17 +452,37 @@
   /* ============================================================
      专家库
      ============================================================ */
+  function schoolsOf(cat) {
+    return cat === "philosophy" ? (window.PHILO_SCHOOLS || []) : (window.EXPERT_SCHOOLS || []);
+  }
+
+  function countByCategory(cat) {
+    return allExperts().filter(function (e) { return (e.category || "psychology") === cat; }).length;
+  }
+
+  function renderCategoryTabs() {
+    var cats = window.EXPERT_CATEGORIES || [{ key: "psychology", label: "心理" }, { key: "philosophy", label: "哲学" }];
+    var el = $("#categoryTabs");
+    if (!el) return;
+    el.innerHTML = cats.map(function (c) {
+      return '<button class="cat-tab' + (c.key === currentCategory ? " active" : "") + '" data-cat="' + esc(c.key) + '">' + esc(c.label) + '<span class="ct-num">' + countByCategory(c.key) + "</span></button>";
+    }).join("");
+  }
+
   function renderSchoolFilters() {
-    var schools = ["全部"].concat(window.EXPERT_SCHOOLS || []).concat(["自定义·蒸馏"]);
+    var schools = ["全部"].concat(schoolsOf(currentCategory));
+    if (currentCategory === "psychology") schools = schools.concat(["自定义·蒸馏"]);
     $("#schoolFilters").innerHTML = schools.map(function (s) {
       return '<button class="sf' + (s === currentSchool ? " active" : "") + '" data-school="' + esc(s) + '">' + esc(s) + "</button>";
     }).join("");
   }
 
   function renderExperts() {
+    renderCategoryTabs();
     renderSchoolFilters();
     var kw = ($("#expertSearch").value || "").trim().toLowerCase();
     var list = allExperts().filter(function (e) {
+      if ((e.category || "psychology") !== currentCategory) return false;
       if (currentSchool === "自定义·蒸馏") { if (e.source !== "distilled") return false; }
       else if (currentSchool !== "全部") { if (e.school !== currentSchool) return false; }
       if (!kw) return true;
@@ -414,7 +490,8 @@
       return hay.indexOf(kw) !== -1;
     });
 
-    $("#expertCount").textContent = "共 " + allExperts().length + " 位（内置 " + SEED.length + " · 自定义 " + state.customExperts.length + "）";
+    var catLabel = currentCategory === "philosophy" ? "哲学" : "心理";
+    $("#expertCount").textContent = "「" + catLabel + "」共 " + countByCategory(currentCategory) + " 位 · 全部 " + allExperts().length + " 位";
     $("#expertEmpty").hidden = list.length > 0;
     $("#expertGrid").innerHTML = list.map(function (e) {
       var isCur = e.id === state.currentExpertId;
@@ -726,11 +803,27 @@
     });
 
     $("#btnMic").addEventListener("click", startMic);
+    $("#refStyle").addEventListener("change", function () {
+      state.chatRef.styleId = this.value; save();
+    });
+    $("#refTone").addEventListener("change", function () {
+      state.chatRef.tone = this.value; save();
+    });
+    $("#refSetpiece").addEventListener("change", function () {
+      state.chatRef.setpieceId = this.value; save();
+    });
     $("#btnPickExpert").addEventListener("click", function () { switchView("experts"); });
     $("#btnChangeExpert").addEventListener("click", function () { switchView("experts"); });
     $("#btnGoExperts").addEventListener("click", function () { switchView("experts"); });
 
     $("#expertSearch").addEventListener("input", renderExperts);
+    $("#categoryTabs").addEventListener("click", function (e) {
+      var b = e.target.closest("[data-cat]");
+      if (!b || b.dataset.cat === currentCategory) return;
+      currentCategory = b.dataset.cat;
+      currentSchool = "全部";
+      renderExperts();
+    });
     $("#schoolFilters").addEventListener("click", function (e) {
       var b = e.target.closest("[data-school]");
       if (!b) return;
@@ -844,10 +937,12 @@
      ============================================================ */
   function bootUI() {
     renderStatus();
+    renderCategoryTabs();
     renderSchoolFilters();
     renderChat();
     renderEmotion();
     renderSideExpert();
+    renderRefOptions();
     renderDistillHint();
     switchView(state.view || "chat");
   }
@@ -877,11 +972,15 @@
     if (mode === "experts") { switchView("experts"); return; }
     if (mode === "distill") { switchView("distill"); return; }
     if (mode === "history") { seedDemoChat(); switchView("history"); return; }
+    if (mode === "forge") { switchView("forge"); return; }
     seedDemoChat();
   }
 
   function init() {
     state = loadState();
+    var cat = null;
+    try { cat = new URLSearchParams(location.search).get("cat"); } catch (e) {}
+    if (cat === "philosophy" || cat === "psychology") currentCategory = cat;
     bindEvents();
     bootUI();
     var demo = null;

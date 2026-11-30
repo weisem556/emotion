@@ -339,7 +339,8 @@
     return arr[i];
   }
 
-  function buildLocalReply(text, analysis, expert) {
+  function buildLocalReply(text, analysis, expert, opts) {
+    var tone = (opts && opts.tone) || "warm";
     var emo = (analysis && analysis.emotion) || "neutral";
     var intensity = (analysis && analysis.intensity) || 0;
     var seed = (analysis && analysis.wordCount) || 0;
@@ -351,7 +352,8 @@
     }
     lines.push(empathy);
 
-    var reflect = pick(REFLECT[emo] || REFLECT.neutral, seed + 1);
+    /* 理性清晰风格：少铺垫，直接进追问 */
+    var reflect = tone === "calm" ? "" : pick(REFLECT[emo] || REFLECT.neutral, seed + 1);
     if (reflect) lines.push(reflect);
 
     /* 追问：必要时提问引导深度 */
@@ -367,11 +369,16 @@
     }
     if (question) lines.push(question);
 
-    /* 轻量建议：只在情绪偏负且强度较高时给，避免说教 */
+    /* 轻量建议：行动导向时必给一个最小步骤；理性清晰时省略；其余按强度 */
     var suggest = "";
-    if (analysis && analysis.risk.level === 0 && intensity >= 45 && emo !== "joy" && emo !== "hope") {
-      suggest = SUGGEST[emo] || "";
-      if (suggest) lines.push(suggest);
+    if (analysis && analysis.risk.level === 0 && emo !== "joy" && emo !== "hope") {
+      if (tone === "action") {
+        suggest = SUGGEST[emo] || "先做一件很小的事：把此刻最难受的那一点写下来，哪怕只有一句。";
+        if (suggest) lines.push(suggest);
+      } else if (tone !== "calm" && intensity >= 45) {
+        suggest = SUGGEST[emo] || "";
+        if (suggest) lines.push(suggest);
+      }
     }
 
     return {
@@ -381,6 +388,7 @@
       questionFrom: questionFrom,
       expertId: expert ? expert.id : "",
       expertName: expert ? expert.name : "",
+      tone: tone,
       source: "local"
     };
   }
@@ -427,8 +435,29 @@
     "只输出 JSON，不要输出任何解释。"
   ].join("\n");
 
+  function buildRefNote(ref) {
+    if (!ref) return "";
+    var L = [];
+    if (ref.tone && ref.tone.label) L.push("【回复风格：" + ref.tone.label + "】" + (ref.tone.hint || ""));
+    var style = ref.style, sp = ref.setpiece;
+    if (style) {
+      L.push("【可借鉴的对话手法（只学手法，不要提书名、不要照搬原文）】");
+      if (style.title) L.push("参照：《" + style.title + "》");
+      if (style.traits && style.traits.length) L.push("语言特征：" + style.traits.join("；"));
+      if (style.devices && style.devices.length) L.push("常用手法：" + style.devices.join("；"));
+      if (style.learn) L.push("可迁移点：" + style.learn);
+    }
+    if (sp) {
+      L.push("【可借鉴的情境弧线（不点名、不硬套）】");
+      if (sp.arc && sp.arc.length) L.push("情绪推进：" + sp.arc.map(function (a) { return a.label; }).join(" → "));
+      if (sp.techniques && sp.techniques.length) L.push("可用手法：" + sp.techniques.slice(0, 2).join("；"));
+    }
+    return L.length ? "\n\n" + L.join("\n") : "";
+  }
+
   function buildChatMessages(history, analysis, expert) {
     var system = CHAT_SYSTEM;
+    system += buildRefNote(global.__chatRef);
     if (expert) {
       system += "\n\n【你可以借用这个人的视角与提问风格（不要冒充本人，也不要假装是TA本人在说话）】\n" + expertToText(expert);
     }

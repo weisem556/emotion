@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>心语 Companion · 有温度的情感陪伴</title>
+<title>心语 Companion · 最新版 · 有温度的情感陪伴</title>
 <meta name="description" content="会读懂情绪、会在合适时机追问、说话有温度的情感陪伴助手，内置 100 位心理学专家视角与女娲式人物蒸馏。" />
 <link rel="stylesheet" href="styles.css" />
 </head>
@@ -34,6 +34,9 @@
       <button class="nav-item" data-view="history">
         <span class="nav-idx">04</span><span class="nav-label">会话回看</span>
       </button>
+      <button class="nav-item" data-view="forge">
+        <span class="nav-idx">05</span><span class="nav-label">对话工坊</span>
+      </button>
     </nav>
 
     <div class="rail-foot">
@@ -51,7 +54,10 @@
   <main class="main">
     <header class="topbar">
       <div class="topbar-title">
-        <h1 id="viewTitle">陪伴对谈</h1>
+        <div class="topbar-heading">
+          <h1 id="viewTitle">陪伴对谈</h1>
+          <span class="version-badge">最新版</span>
+        </div>
         <p id="viewSub">说点什么吧。它会读懂你的情绪，在该深入的时候轻轻问你一句。</p>
       </div>
       <div class="topbar-actions">
@@ -79,9 +85,9 @@
 
             <div class="chat-stream" id="chatStream">
               <div class="chat-empty" id="chatEmpty">
-                <div class="ce-glyph" aria-hidden="true"><span></span></div>
+                <div class="mascot-stage" id="mascotStage" aria-hidden="true"></div>
                 <h3>我在这里，慢慢说就好</h3>
-                <p>你可以聊聊此刻的心情、卡住的事，或者只是想找个人说说话。<br/>我会先听，再在合适的时候，陪你往下想一层。</p>
+                <p>聊聊此刻的心情，或只是找个人说说话。<br/>我会先听，再陪你往下想一层。</p>
                 <div class="starters" id="chatStarters">
                   <button data-starter="我最近总是睡不好，脑子里停不下来" class="starter">最近总睡不好，脑子停不下来</button>
                   <button data-starter="工作上被否定了，觉得自己很没用" class="starter">被否定后，觉得自己很没用</button>
@@ -141,10 +147,17 @@
               <button class="btn quiet full" id="btnChangeExpert">从专家库换一个视角</button>
             </div>
 
-            <div class="card side-tip">
-              <span class="eyebrow">NOTE</span>
-              <p>我不是医生，也不做诊断。如果你正处在强烈的痛苦里，请一定联系信任的人，或拨打心理援助热线 <b>12356</b>。</p>
-            </div>
+            <details class="card side-ref">
+              <summary><span class="eyebrow">REFERENCE / 对话参照（可选）</span><span class="sr-toggle">展开</span></summary>
+              <div class="ref-body">
+                <label class="field"><span class="field-label">回复风格</span><select id="refTone"></select></label>
+                <label class="field"><span class="field-label">语言风格</span><select id="refStyle"></select></label>
+                <label class="field"><span class="field-label">情境局子</span><select id="refSetpiece"></select></label>
+                <p class="mode-hint">接入 AI 后，助手会借鉴这些手法与情绪弧线。</p>
+              </div>
+            </details>
+
+            <p class="side-note">不做诊断、不替代治疗。若正处强烈痛苦，请联系信任的人或拨打 <b>12356</b>。</p>
           </aside>
         </div>
       </section>
@@ -152,6 +165,7 @@
       <!-- ============ 02 专家库 ============ -->
       <section class="view" id="view-experts" hidden>
         <div class="experts-toolbar">
+          <div class="category-tabs" id="categoryTabs"></div>
           <div class="search-wrap">
             <input id="expertSearch" type="search" placeholder="搜名字、流派或关键词，如 依恋、羞耻、正念" />
           </div>
@@ -216,6 +230,21 @@
           <div class="card session-detail" id="sessionDetail">
             <div class="detail-empty"><h3>选择左侧的一段对话</h3><p>回看当时的情绪走向，以及你走过了哪些心情。</p></div>
           </div>
+        </div>
+      </section>
+
+      <!-- ============ 05 对话工坊（内嵌 dialogue-forge） ============ -->
+      <section class="view" id="view-forge" hidden>
+        <div class="forge-head">
+          <div>
+            <span class="eyebrow">DIALOGUE FORGE / 对话情感工坊</span>
+            <p class="forge-lead">从视频字幕与文学里学对话、蒸馏语言指纹、用「局子」把情感推到升华，每段都标注出处。工坊是内嵌的独立子应用，数据仍只存在本机。</p>
+          </div>
+          <a class="btn quiet" href="dialogue-forge/index.html" target="_blank" rel="noopener">在新窗口打开</a>
+        </div>
+        <p class="mode-hint">若下方空白（部分浏览器在 file:// 下限制内嵌），请点右上「在新窗口打开」。</p>
+        <div class="forge-frame-wrap">
+          <iframe id="forgeFrame" class="forge-frame" src="about:blank" title="对话情感工坊" loading="lazy"></iframe>
         </div>
       </section>
     </div>
@@ -300,12 +329,25 @@
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
+<div class="mascot-fab" id="mascotFab" aria-label="鸭鸭伙伴"></div>
+
 <script src="experts-core.js"></script>
 <script src="experts-01.js"></script>
 <script src="experts-02.js"></script>
 <script src="experts-03.js"></script>
 <script src="experts-04.js"></script>
+<script src="philosophers-01.js"></script>
+<script src="philosophers-02.js"></script>
+<script src="philosophers-03.js"></script>
+<script src="philosophers-04.js"></script>
+<script src="dialogue-forge/library/part-1.js"></script>
+<script src="dialogue-forge/library/part-2.js"></script>
+<script src="dialogue-forge/library/part-3.js"></script>
+<script src="dialogue-forge/library/part-4.js"></script>
+<script src="dialogue-forge/library/index.js"></script>
+<script src="dialogue-forge/seed.js"></script>
 <script src="engine.js"></script>
 <script src="app.js"></script>
+<script src="mascot.js"></script>
 </body>
 </html>

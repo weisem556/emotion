@@ -16,6 +16,7 @@
     list.forEach(function (e) {
       if (e && e.id && !seed.some(function (x) { return x.id === e.id; })) {
         e.source = e.source || "theory";
+        e.category = e.category || "psychology";
         seed.push(e);
       }
     });
@@ -30,5 +31,21 @@
     "发展·依恋·神经",
     "创伤·躯体",
     "积极·社会·沟通"
+  ];
+
+  global.PHILO_SCHOOLS = [
+    "古希腊罗马",
+    "斯多葛·伊壁鸠鲁",
+    "存在主义·现象学",
+    "东方·儒道",
+    "东方·佛禅",
+    "生命哲学·意志",
+    "理性·经验·启蒙",
+    "政治·伦理·社会"
+  ];
+
+  global.EXPERT_CATEGORIES = [
+    { key: "psychology", label: "心理", schools: global.EXPERT_SCHOOLS },
+    { key: "philosophy", label: "哲学", schools: global.PHILO_SCHOOLS }
   ];
 })(window);
