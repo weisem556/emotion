@@ -1,5 +1,5 @@
 /* ============================================================
-   心语 Companion · 应用层
+   听屿 TinV · 应用层
    ============================================================ */
 
 (function () {
@@ -12,9 +12,11 @@
   var VIEW_META = {
     chat: { title: "陪伴对谈", sub: "说点什么吧。它会读懂你的情绪，在该深入的时候轻轻问你一句。" },
     experts: { title: "专家库", sub: "100 位心理学家的陪伴视角。挑一个，让 TA 陪你聊聊。" },
-    distill: { title: "女娲蒸馏", sub: "把某个你欣赏的人，蒸馏成一个可以陪你对话的视角。" },
+    distill: { title: "人物速写", sub: "把某个你欣赏的人，提炼成一张可对话的视角卡。" },
     history: { title: "会话回看", sub: "回看走过的情绪，你会发现自己比想象中更有力量。" },
-    forge: { title: "对话工坊", sub: "从视频/文学学对话、蒸馏语言指纹、用「局子」把情感推到升华；工坊是内嵌的独立子应用。" }
+    forge: { title: "对话工坊", sub: "从视频/文学学对话、蒸馏语言指纹、用「局子」把情感推到升华；工坊是内嵌的独立子应用。" },
+    notebook: { title: "小话本", sub: "把对话里打动你的句子收进这里，低落时翻一翻。" },
+    feed: { title: "素材库", sub: "投喂文学作品与视频，作为人物速写与对话学习的语料。" }
   };
 
   var PROVIDERS = {
@@ -98,10 +100,16 @@
         baseUrl: PROVIDERS.deepseek.baseUrl,
         model: PROVIDERS.deepseek.model,
         apiKey: "",
-        persistKey: true
+        persistKey: true,
+        memoryOn: true,
+        compressOn: true,
+        keepRecent: 12,
+        compressAt: 24
       },
       voice: { uri: "", rate: 1, pitch: 1, auto: false },
       chatRef: { styleId: "", setpieceId: "", tone: "warm" },
+      memory: [],
+      notebook: [],
       view: "chat"
     };
   }
@@ -121,6 +129,8 @@
         if (p.settings && typeof p.settings === "object") s.settings = Object.assign(s.settings, p.settings);
         if (p.voice && typeof p.voice === "object") s.voice = Object.assign(s.voice, p.voice);
         if (p.chatRef && typeof p.chatRef === "object") s.chatRef = Object.assign(s.chatRef, p.chatRef);
+        if (Array.isArray(p.notebook)) s.notebook = p.notebook;
+        if (Array.isArray(p.memory)) s.memory = p.memory;
       }
       return s;
     } catch (e) { return defaultState(); }
@@ -154,6 +164,7 @@
     };
     state.sessions.unshift(s);
     state.activeSessionId = s.id;
+    if (typeof window !== "undefined") window.__sessionId = s.id;
     save();
     return s;
   }
@@ -173,6 +184,8 @@
     if (name === "distill") renderDistillHint();
     if (name === "history") renderHistory();
     if (name === "forge") mountForge();
+    if (name === "notebook") renderNotebook();
+    if (name === "feed" && window.FeedLibrary && window.FeedLibrary.render) window.FeedLibrary.render();
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
@@ -206,15 +219,27 @@
         '<div class="msg-meta">' +
         (m.expertName ? '<span class="emo-tag-pill">' + esc(m.expertName) + " 视角</span>" : "") +
         '<span class="src-tag">' + src + "</span>";
-      if (withTools) {
-        h += '<span class="bubble-tools"><button data-act="speak" data-idx="' + idx + '">🔊 朗读</button><button data-act="copy" data-idx="' + idx + '">复制</button></span>';
+      if (m.refs && m.refs.length) {
+        var rlabel = (m.refs[0] && (m.refs[0].heading || m.refs[0].title)) || "站内知识";
+        h += '<span class="knowledge-ref" data-act="know" data-idx="' + idx + '" title="点击查看参考原文">📚 ' + esc(rlabel.length > 12 ? rlabel.slice(0, 12) + "…" : rlabel) + (m.refs.length > 1 ? " 等" + m.refs.length + "条" : "") + '</span>';
       }
-      h += "</div></div></div>";
+      if (withTools) {
+        h += '<span class="bubble-tools"><button data-act="speak" data-idx="' + idx + '">🔊 朗读</button><button data-act="copy" data-idx="' + idx + '">复制</button><button data-act="note" data-idx="' + idx + '">♡ 收藏</button></span>';
+      }
+      h += "</div>";
+      if (m.refs && m.refs.length) {
+        h += '<div class="knowledge-detail" data-know="' + idx + '" hidden>' +
+          m.refs.map(function (r) {
+            return '<div class="kd-item"><div class="kd-head">📚 ' + esc((r.title || "") + (r.heading ? " · " + r.heading : "")) + '</div><div class="kd-text">' + esc(r.snippet || "（暂无片段）") + "</div></div>";
+          }).join("") + "</div>";
+      }
+      h += "</div></div>";
       return h;
     }
     var tag = m.analysis ? '<span class="emo-tag-pill">' + esc(Engine.emotionTag(m.analysis)) + "</span>" : "";
+    var utools = withTools ? '<span class="bubble-tools"><button data-act="note" data-idx="' + idx + '">♡ 收藏</button></span>' : "";
     return '<div class="msg user"><div class="avatar">你</div><div class="bubble-wrap"><div class="bubble">' +
-      esc(m.text) + '</div><div class="msg-meta">' + tag + "</div></div></div>";
+      esc(m.text) + '</div><div class="msg-meta">' + tag + utools + "</div></div></div>";
   }
 
   function renderChat() {
@@ -256,16 +281,21 @@
         if (s.messages[i].role === "user" && s.messages[i].analysis) { last = s.messages[i]; break; }
       }
     }
+    var badge = $("#emoBadge");
     if (!last) {
-      $("#emoEmpty").hidden = false; $("#emoPanel").hidden = true;
-      $("#emoDot").style.background = "var(--muted)";
+      if ($("#emoEmpty")) $("#emoEmpty").hidden = false;
+      if ($("#emoPanel")) $("#emoPanel").hidden = true;
+      if ($("#emoDot")) $("#emoDot").style.background = "var(--muted)";
+      if (badge) { badge.dataset.emotion = "neutral"; var bt = badge.querySelector(".eb-text"); if (bt) bt.textContent = "待聊"; }
       return;
     }
     var a = last.analysis;
-    $("#emoEmpty").hidden = true; $("#emoPanel").hidden = false;
-    $("#emoDot").style.background = EMO_COLOR[a.emotion] || "var(--warm)";
-    $("#emoLabel").textContent = a.emotionLabel;
-    $("#emoTag").textContent = "强度 " + a.intensity;
+    if ($("#emoEmpty")) $("#emoEmpty").hidden = true;
+    if ($("#emoPanel")) $("#emoPanel").hidden = false;
+    if ($("#emoDot")) $("#emoDot").style.background = EMO_COLOR[a.emotion] || "var(--warm)";
+    if ($("#emoLabel")) $("#emoLabel").textContent = a.emotionLabel;
+    if ($("#emoTag")) $("#emoTag").textContent = "强度 " + a.intensity;
+    if (badge) { badge.dataset.emotion = a.emotion; var bt2 = badge.querySelector(".eb-text"); if (bt2) bt2.textContent = a.emotionLabel + " · " + a.intensity; }
 
     var vf = $("#emoValenceFill");
     var vw = Math.abs(a.valence) * 50;
@@ -374,6 +404,9 @@
     var text = input.value.trim();
     if (!text) return;
     window.__chatRef = buildRefPayload();
+    window.__chatMemory = state.settings.memoryOn ? (state.memory || []).map(function (m) { return "- " + m.text; }) : [];
+    window.__chatSummary = session.summary || "";
+    window.__chatRecent = state.settings.keepRecent || 12;
 
     var session = getOrCreateSession();
     var expert = currentExpert();
@@ -409,10 +442,13 @@
       removeTyping();
       session.messages.push({
         role: "assistant", text: reply.text, at: Date.now(), source: reply.source,
-        expertName: reply.expertName || "", question: reply.question || "", questionFrom: reply.questionFrom || ""
+        expertName: reply.expertName || "", question: reply.question || "", questionFrom: reply.questionFrom || "",
+        refs: reply.refs || []
       });
       session.updatedAt = Date.now();
       save(); renderChat(); renderEmotion();
+      if (state.settings.memoryOn) maybeMemorize(session);
+      if (state.settings.compressOn) maybeCompress(session);
       setSending(false);
       if (state.voice.auto && reply.text) TTS.speak(reply.text, voiceOpts());
       if (risk === 1) toast("如果你正处在很沉的时刻，别独自扛：心理援助热线 12356");
@@ -431,6 +467,45 @@
       setTimeout(function () {
         finish(Engine.buildLocalReply(text, analysis, expert, { tone: state.chatRef.tone }));
       }, 420);
+    }
+  }
+
+  function maybeMemorize(session) {
+    if (!state.settings.memoryOn) return;
+    if (!session || !session.messages) return;
+    var userTurns = session.messages.filter(function (m) { return m.role === "user"; }).length;
+    if (userTurns < 2 || userTurns % 2 !== 0) return;
+    var pts = Engine.extractMemory(session.messages);
+    if (pts.length) {
+      state.memory = state.memory || [];
+      pts.forEach(function (p) { if (!state.memory.some(function (x) { return x.text === p; })) state.memory.unshift({ id: uid("m"), text: p, at: Date.now() }); });
+      if (state.memory.length > 30) state.memory = state.memory.slice(0, 30);
+      save();
+    }
+    if (aiReady() && Engine.distillMemoryAI) {
+      Engine.distillMemoryAI(session.messages, state.settings).then(function (list) {
+        if (!list || !list.length) return;
+        state.memory = state.memory || [];
+        list.forEach(function (t) { if (!state.memory.some(function (x) { return x.text === t; })) state.memory.unshift({ id: uid("m"), text: t, at: Date.now() }); });
+        if (state.memory.length > 30) state.memory = state.memory.slice(0, 30);
+        save();
+      }).catch(function () {});
+    }
+  }
+
+  function maybeCompress(session) {
+    if (!state.settings.compressOn) return;
+    if (!session || !session.messages) return;
+    var at = state.settings.compressAt || 24;
+    if (session.messages.length <= at) return;
+    var keep = state.settings.keepRecent || 12;
+    var older = session.messages.slice(0, session.messages.length - keep);
+    if (older.length < 4) return;
+    session.summary = Engine.compressLocal(older);
+    session.summaryUpTo = older.length;
+    save();
+    if (aiReady() && Engine.compressAI) {
+      Engine.compressAI(older, state.settings).then(function (sum) { if (sum) { session.summary = sum; save(); } }).catch(function () {});
     }
   }
 
@@ -471,7 +546,7 @@
 
   function renderSchoolFilters() {
     var schools = ["全部"].concat(schoolsOf(currentCategory));
-    if (currentCategory === "psychology") schools = schools.concat(["自定义·蒸馏"]);
+    if (currentCategory === "psychology") schools = schools.concat(["自定义提炼"]);
     $("#schoolFilters").innerHTML = schools.map(function (s) {
       return '<button class="sf' + (s === currentSchool ? " active" : "") + '" data-school="' + esc(s) + '">' + esc(s) + "</button>";
     }).join("");
@@ -483,7 +558,7 @@
     var kw = ($("#expertSearch").value || "").trim().toLowerCase();
     var list = allExperts().filter(function (e) {
       if ((e.category || "psychology") !== currentCategory) return false;
-      if (currentSchool === "自定义·蒸馏") { if (e.source !== "distilled") return false; }
+      if (currentSchool === "自定义提炼") { if (e.source !== "distilled") return false; }
       else if (currentSchool !== "全部") { if (e.school !== currentSchool) return false; }
       if (!kw) return true;
       var hay = [e.name, e.school, e.oneLine, e.stance, (e.tags || []).join(" "), (e.bestFor || []).join(" ")].join(" ").toLowerCase();
@@ -503,7 +578,7 @@
         '<div class="ec-oneline">' + esc(e.oneLine || e.stance || "借 TA 的视角陪你聊聊。") + "</div>" +
         '<div class="ec-tags">' + (e.tags || e.bestFor || []).slice(0, 3).map(function (t) { return '<span class="t">' + esc(t) + "</span>"; }).join("") + "</div>" +
         '<div class="ec-foot">' +
-        '<span class="src">' + (isMine ? "我的蒸馏" : "基于公开理论提炼") + "</span>" +
+        '<span class="src">' + (isMine ? "我的提炼" : "基于公开理论提炼") + "</span>" +
         '<span style="display:flex;gap:8px">' +
         (isMine ? '<button class="linkbtn danger" data-del="' + esc(e.id) + '">删除</button>' : "") +
         '<button class="btn primary mini" data-use="' + esc(e.id) + '">' + (isCur ? "当前视角" : "用它陪伴") + "</button>" +
@@ -521,12 +596,12 @@
   }
 
   /* ============================================================
-     女娲蒸馏
+     人物速写
      ============================================================ */
   function renderDistillHint() {
     $("#distillHint").textContent = aiReady()
-      ? "AI 已接入。语料越真实，蒸馏出的陪伴视角越像 TA。"
-      : "蒸馏需要 AI 接口：先点左下「AI 接口配置」填入 Key；没配置时也可以直接在专家库挑一个内置视角。";
+      ? "AI 已接入。语料越真实，提炼出的陪伴视角越像 TA。"
+      : "提炼需要 AI 接口：先点左下「AI 接口配置」填入 Key；没配置时也可以直接在专家库挑一个内置视角。";
   }
   function updateCorpusChip() {
     var n = ($("#dCorpus").value || "").replace(/\s/g, "").length;
@@ -536,7 +611,7 @@
   function setDistillLoading(on) {
     var b = $("#btnDistill");
     b.disabled = on; b.classList.toggle("loading", on);
-    b.querySelector(".btn-label").textContent = on ? "蒸馏中" : "开始蒸馏";
+    b.querySelector(".btn-label").textContent = on ? "提炼中" : "开始提炼";
   }
 
   function runDistill() {
@@ -544,12 +619,12 @@
     var corpus = $("#dCorpus").value.trim();
     if (!name) { toast("先给这个人物起个名字", "err"); $("#dName").focus(); return; }
     if (corpus.replace(/\s/g, "").length < 40) { toast("语料太少了，至少 40 字，最好 800 字以上", "err"); $("#dCorpus").focus(); return; }
-    if (!aiReady()) { toast("蒸馏需要 AI 接口：先在左下配置 Key，或去专家库选内置视角", "err"); return; }
+    if (!aiReady()) { toast("提炼需要 AI 接口：先在左下配置 Key，或去专家库选内置视角", "err"); return; }
 
     var meta = {
       id: uid("dx"), name: name,
       identity: $("#dIdentity").value.trim(),
-      school: "自定义·蒸馏",
+      school: "自定义提炼",
       corpus: corpus,
       bestFor: $("#dBestFor").value.trim(),
       createdAt: Date.now()
@@ -567,16 +642,16 @@
       save();
       renderDistillResult(expert);
       renderDistillHint();
-      toast("蒸馏完成，人物卡已存入「自定义·蒸馏」");
+      toast("提炼完成，人物卡已存入「自定义提炼」");
     }).catch(function (err) {
-      $("#distillResultCard").innerHTML = '<div class="mode-hint">蒸馏失败：' + esc(err && err.message ? err.message : "未知错误") + "。可稍后重试。</div>";
-      toast("蒸馏失败：" + (err && err.message ? err.message : ""), "err");
+      $("#distillResultCard").innerHTML = '<div class="mode-hint">提炼失败：' + esc(err && err.message ? err.message : "未知错误") + "。可稍后重试。</div>";
+      toast("提炼失败：" + (err && err.message ? err.message : ""), "err");
     }).finally(function () { setDistillLoading(false); });
   }
 
   function renderDistillResult(e) {
     var h = '<div class="preview-card"><div class="pv-head"><div class="pv-av">' + initial(e.name) + "</div>" +
-      '<div><h3>' + esc(e.name) + '</h3><div class="pv-sub">' + esc(e.school || "自定义·蒸馏") + (e.corpusChars ? " · 语料 " + e.corpusChars + " 字" : "") + " · 基于语料蒸馏</div></div></div>";
+      '<div><h3>' + esc(e.name) + '</h3><div class="pv-sub">' + esc(e.school || "自定义提炼") + (e.corpusChars ? " · 语料 " + e.corpusChars + " 字" : "") + " · 基于语料提炼</div></div></div>";
     if (e.oneLine) h += '<div class="preview-sec"><h4>一句话信条</h4><p>' + esc(e.oneLine) + "</p></div>";
     if (e.stance) h += '<div class="preview-sec"><h4>核心立场</h4><p>' + esc(e.stance) + "</p></div>";
     if (e.mentalModels && e.mentalModels.length) {
@@ -598,6 +673,108 @@
   /* ============================================================
      会话回看
      ============================================================ */
+  var MOODS = [
+    { key: "joy", label: "开心", emoji: "🌤️", color: "#7fe3c4" },
+    { key: "sadness", label: "难过", emoji: "🌧️", color: "#8fb4ff" },
+    { key: "anxiety", label: "焦虑", emoji: "🌀", color: "#ffcf7a" },
+    { key: "anger", label: "生气", emoji: "🔥", color: "#ff6b81" },
+    { key: "loneliness", label: "孤独", emoji: "🌙", color: "#9fb3c8" },
+    { key: "fatigue", label: "疲惫", emoji: "☕", color: "#a99baf" },
+    { key: "hope", label: "希望", emoji: "🌱", color: "#8fe3a0" },
+    { key: "calm", label: "平静", emoji: "🍃", color: "#9fb3c8" },
+    { key: "neutral", label: "随笔", emoji: "✍️", color: "#b9a7ff" }
+  ];
+  var noteFilter = "全部";
+
+  function moodMeta(key) {
+    for (var i = 0; i < MOODS.length; i++) if (MOODS[i].key === key) return MOODS[i];
+    return MOODS[MOODS.length - 1];
+  }
+  function moodKeyOfLabel(label) {
+    for (var i = 0; i < MOODS.length; i++) if (MOODS[i].label === label) return MOODS[i].key;
+    return "neutral";
+  }
+
+  function addNote(text, meta) {
+    text = String(text || "").trim();
+    if (!text) return false;
+    meta = meta || {};
+    var key = meta.moodKey || "neutral";
+    var m = moodMeta(key);
+    state.notebook = state.notebook || [];
+    state.notebook.unshift({
+      id: uid("n"), text: text, at: Date.now(),
+      source: meta.source || "手写",
+      mood: meta.mood || "",
+      moodKey: key, emoji: meta.emoji || m.emoji, color: meta.color || m.color,
+      kind: meta.kind || "note", title: meta.title || ""
+    });
+    save();
+    return true;
+  }
+
+  function exportNotes() {
+    var list = state.notebook || [];
+    if (!list.length) { toast("小话本还是空的", "err"); return; }
+    var txt = list.map(function (n) {
+      var head = (n.kind === "page" && n.title) ? "【" + n.title + "】\n" : "";
+      return head + "· " + n.text + (n.mood ? "  [" + n.mood + "]" : "") + "  — " + fmtDate(n.at);
+    }).join("\n\n");
+    var blob = new Blob([txt], { type: "text/plain;charset=utf-8" });
+    var a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "小话本-" + new Date().toISOString().slice(0, 10) + ".txt";
+    document.body.appendChild(a); a.click(); document.body.removeChild(a);
+    setTimeout(function () { URL.revokeObjectURL(a.href); }, 2000);
+    toast("已导出小话本");
+  }
+
+  function renderNotebookFilters() {
+    var box = $("#noteFilters");
+    if (!box) return;
+    var chips = [{ key: "全部", label: "全部" }].concat(MOODS.map(function (m) { return { key: m.key, label: m.emoji + " " + m.label }; }));
+    box.innerHTML = chips.map(function (c) {
+      return '<button class="nf-chip' + (noteFilter === c.key ? " active" : "") + '" data-nfilter="' + esc(c.key) + '">' + esc(c.label) + "</button>";
+    }).join("");
+  }
+
+  function renderNotebook() {
+    renderNotebookFilters();
+    var all = state.notebook || [];
+    var list = noteFilter === "全部" ? all : all.filter(function (n) { return n.moodKey === noteFilter; });
+    var empty = $("#noteEmpty"), box = $("#noteList");
+    if (!box) return;
+    if (empty) empty.hidden = list.length > 0;
+    box.innerHTML = list.map(function (n) {
+      var m = moodMeta(n.moodKey);
+      var tag = '<span class="note-mood" style="color:' + m.color + '">' + m.emoji + " " + esc(n.mood || m.label) + "</span>";
+      var del = '<button class="linkbtn danger" data-del-note="' + esc(n.id) + '">删除</button>';
+      if (n.kind === "page") {
+        return '<div class="note-item note-page" style="--nc:' + m.color + '">' +
+          '<div class="note-page-head"><span class="note-sticker">' + m.emoji + "</span><strong>" + esc(n.title || "一页话本") + "</strong></div>" +
+          '<div class="note-text">' + esc(n.text) + "</div>" +
+          '<div class="note-meta">' + tag + '<span class="note-src">' + esc(n.source || "") + " · " + fmtDate(n.at) + "</span>" + del + "</div></div>";
+      }
+      return '<div class="note-item" style="--nc:' + m.color + '">' +
+        '<div class="note-text"><span class="note-sticker">' + m.emoji + " </span>" + esc(n.text) + "</div>" +
+        '<div class="note-meta">' + tag + '<span class="note-src">' + esc(n.source || "") + " · " + fmtDate(n.at) + "</span>" + del + "</div></div>";
+    }).join("");
+  }
+
+  function buildNotebookPage(s) {
+    var sum = Engine.summarizeConversation(s.messages);
+    var quotes = [];
+    s.messages.forEach(function (msg) {
+      if (msg.role === "assistant" && msg.text) {
+        var firstLine = String(msg.text).split("\n")[0].trim();
+        if (firstLine) quotes.push("· " + firstLine);
+      }
+    });
+    var text = "对话 " + sum.turns + " 轮，主要情绪：" + (sum.dominantEmotion || "—") + "，走向：" + sum.trend + "。\n" + quotes.slice(0, 4).join("\n");
+    var ok = addNote(text, { source: "对话回看", mood: sum.dominantEmotion, moodKey: moodKeyOfLabel(sum.dominantEmotion), kind: "page", title: s.title || "一段对话" });
+    if (ok) toast("已生成一页话本");
+  }
+
   function renderHistory() {
     var list = state.sessions.slice().sort(function (a, b) { return (b.updatedAt || 0) - (a.updatedAt || 0); });
     $("#sessionEmpty").hidden = list.length > 0;
@@ -616,7 +793,7 @@
   function renderSessionDetail(s) {
     var sum = Engine.summarizeConversation(s.messages);
     var h = '<div class="sd-head"><div><span class="eyebrow">REPLAY</span><h2 style="margin:6px 0 0;font-size:16px">' + esc(s.title || "新的对话") + "</h2></div>" +
-      '<button class="linkbtn danger" data-del-session="' + esc(s.id) + '">删除这段</button></div>';
+      '<div class="sd-head-actions"><button class="btn quiet mini" data-make-page="' + esc(s.id) + '">生成话本</button><button class="linkbtn danger" data-del-session="' + esc(s.id) + '">删除这段</button></div></div>';
     h += '<div class="sd-summary">' +
       '<div class="sd-stat"><div class="k">对话轮次</div><div class="v">' + sum.turns + " 轮</div></div>" +
       '<div class="sd-stat"><div class="k">主导情绪</div><div class="v">' + esc(sum.dominantEmotion) + "</div></div>" +
@@ -696,17 +873,34 @@
     $("#setModel").value = s.model || "";
     $("#setKey").value = s.apiKey || "";
     $("#setPersist").checked = s.persistKey !== false;
+    if ($("#setMemoryOn")) $("#setMemoryOn").checked = s.memoryOn !== false;
+    if ($("#setCompressOn")) $("#setCompressOn").checked = s.compressOn !== false;
+    if ($("#setKeepRecent")) $("#setKeepRecent").value = s.keepRecent || 12;
+    if ($("#setCompressAt")) $("#setCompressAt").value = s.compressAt || 24;
+    renderMemList();
     $("#testStatus").textContent = ""; $("#testStatus").className = "modal-status";
     $("#settingsModal").hidden = false;
   }
+  function renderMemList() {
+    var box = $("#memList"); if (!box) return;
+    var list = state.memory || [];
+    if (!list.length) { box.innerHTML = '<div class="mem-empty">还没有记忆。多聊几次，TA 会自动记住你的近况。</div>'; return; }
+    box.innerHTML = list.map(function (m) {
+      return '<div class="mem-item"><span>' + esc(m.text) + '</span><button class="linkbtn danger" data-del-mem="' + esc(m.id) + '">×</button></div>';
+    }).join("");
+  }
   function saveSettings() {
-    var s = {
+    var s = Object.assign({}, state.settings, {
       provider: $("#setProvider").value,
       baseUrl: $("#setBaseUrl").value.trim(),
       model: $("#setModel").value.trim(),
       apiKey: $("#setKey").value.trim(),
-      persistKey: $("#setPersist").checked
-    };
+      persistKey: $("#setPersist").checked,
+      memoryOn: $("#setMemoryOn") ? $("#setMemoryOn").checked : true,
+      compressOn: $("#setCompressOn") ? $("#setCompressOn").checked : true,
+      keepRecent: $("#setKeepRecent") ? Math.max(4, Math.min(40, parseInt($("#setKeepRecent").value, 10) || 12)) : 12,
+      compressAt: $("#setCompressAt") ? Math.max(8, Math.min(80, parseInt($("#setCompressAt").value, 10) || 24)) : 24
+    });
     if (s.apiKey && (!s.baseUrl || !s.model)) { toast("填了 Key 就要同时填 Base URL 和模型名", "err"); return; }
     if (s.baseUrl && !/^https?:\/\//i.test(s.baseUrl)) { toast("Base URL 要以 http:// 或 https:// 开头", "err"); return; }
     state.settings = s; save(); renderStatus();
@@ -741,7 +935,7 @@
     var blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
     var a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
-    a.download = "xinyu-backup-" + new Date().toISOString().slice(0, 10) + ".json";
+    a.download = "tingyu-backup-" + new Date().toISOString().slice(0, 10) + ".json";
     document.body.appendChild(a); a.click(); document.body.removeChild(a);
     setTimeout(function () { URL.revokeObjectURL(a.href); }, 2000);
     toast("已导出（不含 API Key）");
@@ -763,7 +957,7 @@
         imported.settings = Object.assign(imported.settings, state.settings);
         state = imported; save(); bootUI();
         toast("导入完成");
-      } catch (e) { toast("导入失败：文件不是心语备份", "err"); }
+      } catch (e) { toast("导入失败：文件不是听屿备份", "err"); }
     };
     reader.readAsText(file);
   }
@@ -787,11 +981,39 @@
       $("#chatInput").value = b.dataset.starter;
       autoGrow(); $("#chatInput").focus();
     });
-    $("#btnNewChat").addEventListener("click", function () { newSession(); switchView("chat"); toast("已开启新对话"); setTimeout(function(){ $("#chatInput").focus(); }, 150); });
+    $("#btnNewChat").addEventListener("click", function () { newSession(); switchView("chat"); toast("已开启新对话"); setTimeout(function(){ $("#chatInput").focus(); }, 150); setTimeout(function () { if (window.Mascot && window.Mascot.greet) window.Mascot.greet(); }, 320); });
+    if ($("#noteMoodPick")) $("#noteMoodPick").innerHTML = MOODS.map(function (m) { return '<option value="' + m.key + '">' + m.emoji + " " + m.label + "</option>"; }).join("");
+    if ($("#noteFilters")) $("#noteFilters").addEventListener("click", function (e) { var b = e.target.closest("[data-nfilter]"); if (!b) return; noteFilter = b.getAttribute("data-nfilter"); renderNotebook(); });
+    if ($("#btnAddNote")) $("#btnAddNote").addEventListener("click", function () {
+      var v = $("#noteInput").value;
+      if (!v.trim()) { toast("先写一句吧", "err"); return; }
+      var pick = $("#noteMoodPick") ? $("#noteMoodPick").value : "neutral";
+      addNote(v, { source: "手写", moodKey: pick, mood: moodMeta(pick).label });
+      $("#noteInput").value = "";
+      renderNotebook();
+      toast("已记进小话本");
+    });
+    if ($("#noteInput")) $("#noteInput").addEventListener("keydown", function (e) { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); $("#btnAddNote").click(); } });
+    if ($("#btnExportNotes")) $("#btnExportNotes").addEventListener("click", exportNotes);
+    if ($("#btnClearNotes")) $("#btnClearNotes").addEventListener("click", function () {
+      if (!(state.notebook || []).length) return;
+      if (!confirm("清空小话本？")) return;
+      state.notebook = []; save(); renderNotebook(); toast("已清空");
+    });
+    if ($("#noteList")) $("#noteList").addEventListener("click", function (e) {
+      var d = e.target.closest("[data-del-note]"); if (!d) return;
+      state.notebook = (state.notebook || []).filter(function (n) { return n.id !== d.getAttribute("data-del-note"); });
+      save(); renderNotebook(); toast("已删除");
+    });
 
     $("#chatStream").addEventListener("click", function (e) {
       var b = e.target.closest("[data-act]");
       if (!b) return;
+      if (b.dataset.act === "know") {
+        var kd = document.querySelector('.knowledge-detail[data-know="' + b.dataset.idx + '"]');
+        if (kd) kd.hidden = !kd.hidden;
+        return;
+      }
       var s = currentSession(); if (!s) return;
       var m = s.messages[+b.dataset.idx]; if (!m) return;
       if (b.dataset.act === "speak") {
@@ -799,6 +1021,10 @@
         if (!ok) toast("当前浏览器不支持语音合成", "err");
       } else if (b.dataset.act === "copy") {
         copyText(m.text);
+      } else if (b.dataset.act === "note") {
+        var nmood = m.analysis ? Engine.emotionTag(m.analysis) : "";
+        var nsrc = m.role === "assistant" ? (m.expertName ? m.expertName + " 视角" : "助手") : "我";
+        if (addNote(m.text, { source: nsrc, mood: nmood })) toast("已收藏到小话本");
       }
     });
 
@@ -813,6 +1039,12 @@
       state.chatRef.setpieceId = this.value; save();
     });
     $("#btnPickExpert").addEventListener("click", function () { switchView("experts"); });
+    var openDrawer = function () { var d = $("#chatSide"); if (d) d.classList.add("open"); var m = $("#drawerMask"); if (m) m.hidden = false; };
+    var closeDrawer = function () { var d = $("#chatSide"); if (d) d.classList.remove("open"); var m = $("#drawerMask"); if (m) m.hidden = true; };
+    if ($("#btnOpenDrawer")) $("#btnOpenDrawer").addEventListener("click", openDrawer);
+    if ($("#btnCloseDrawer")) $("#btnCloseDrawer").addEventListener("click", closeDrawer);
+    if ($("#drawerMask")) $("#drawerMask").addEventListener("click", closeDrawer);
+    if ($("#emoBadge")) $("#emoBadge").addEventListener("click", openDrawer);
     $("#btnChangeExpert").addEventListener("click", function () { switchView("experts"); });
     $("#btnGoExperts").addEventListener("click", function () { switchView("experts"); });
 
@@ -856,7 +1088,9 @@
     });
     $("#sessionDetail").addEventListener("click", function (e) {
       var del = e.target.closest("[data-del-session]");
-      if (del) deleteSession(del.dataset.delSession || del.getAttribute("data-del-session"));
+      if (del) { deleteSession(del.dataset.delSession || del.getAttribute("data-del-session")); return; }
+      var mk = e.target.closest("[data-make-page]");
+      if (mk) { var ss = (state.sessions || []).filter(function (x) { return x.id === mk.getAttribute("data-make-page"); })[0]; if (ss) buildNotebookPage(ss); }
     });
 
     $("#btnVoice").addEventListener("click", openVoice);
@@ -869,6 +1103,16 @@
 
     $("#btnSettings").addEventListener("click", openSettings);
     $("#btnSaveSettings").addEventListener("click", saveSettings);
+    if ($("#btnClearMemory")) $("#btnClearMemory").addEventListener("click", function () {
+      if (!(state.memory || []).length) return;
+      if (!confirm("清空所有记忆？")) return;
+      state.memory = []; save(); renderMemList(); toast("记忆已清空");
+    });
+    if ($("#memList")) $("#memList").addEventListener("click", function (e) {
+      var d = e.target.closest("[data-del-mem]"); if (!d) return;
+      state.memory = (state.memory || []).filter(function (m) { return m.id !== d.getAttribute("data-del-mem"); });
+      save(); renderMemList();
+    });
     $("#btnTestAI").addEventListener("click", testAI);
     $("#setProvider").addEventListener("change", function () {
       var p = PROVIDERS[this.value];
@@ -973,11 +1217,15 @@
     if (mode === "distill") { switchView("distill"); return; }
     if (mode === "history") { seedDemoChat(); switchView("history"); return; }
     if (mode === "forge") { switchView("forge"); return; }
+    if (mode === "notebook") { if (!(state.notebook || []).length) addNote("今天很累，但我还是好好吃了一顿饭。", { source: "我", mood: "疲惫 · 微弱" }); switchView("notebook"); return; }
+    if (mode === "settings") { switchView("chat"); openSettings(); return; }
+    if (mode === "feed") { switchView("feed"); return; }
     seedDemoChat();
   }
 
   function init() {
     state = loadState();
+    if (typeof window !== "undefined") window.__sessionId = state.activeSessionId || "";
     var cat = null;
     try { cat = new URLSearchParams(location.search).get("cat"); } catch (e) {}
     if (cat === "philosophy" || cat === "psychology") currentCategory = cat;

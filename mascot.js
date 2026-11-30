@@ -1,5 +1,5 @@
 /* ============================================================
-   心语 Companion · 互动伙伴「鸭鸭」（物理版）
+   听屿 TinV · 互动伙伴「小屿」（物理版）
    - 拖拽跟随 + 惯性 + 弹簧回位 + 甩动旋转 + 双击抛起 + 揉捏
    - 点击弹跳、表情、台词气泡、TTS、情绪联动
    - rAF 只在有运动时运行（静止即停，省电）
@@ -9,7 +9,7 @@
   "use strict";
 
   var LINES = {
-    idle: ["嗨，我是鸭鸭。戳我一下试试？", "哼，才不是在等你呢。", "今天也辛苦了。", "摸鱼也要记得喝水。", "再戳，我就要生气啦（才没有）。", "抱一下，充电五分钟。", "你慢慢说，我不着急。"],
+    idle: ["嗨，我是小屿。戳我一下试试？", "哼，才不是在等你呢。", "今天也辛苦了。", "摸鱼也要记得喝水。", "再戳，我就要生气啦（才没有）。", "抱一下，充电五分钟。", "你慢慢说，我不着急。"],
     concern: ["我在呢，慢慢说。", "难受的时候，不用逞强。", "先靠我一会儿吧。", "要不要先深呼吸一下？", "你已经很努力了。"],
     happy: ["嘿，你刚刚在发光。", "替你开心！", "这个要记下来～", "我也想笑。", "今天也要这样。"],
     shy: ["别、别一直看啦…", "再戳就要收钱咯。", "我、我才没有脸红。"],
@@ -20,6 +20,63 @@
 
   function pick(arr) { return arr[Math.floor(Math.random() * arr.length)]; }
   function clamp(n, a, b) { return Math.min(b, Math.max(a, n)); }
+  var GREETINGS = {
+    morning: [
+      "早上好，我是小屿。今天想从哪儿聊起？",
+      "早上好，我是小屿。新的一天，有什么想说的吗？",
+      "早上好，我是小屿。昨晚睡得还好吗？",
+      "早上好，我是小屿。今天醒来，心情怎么样？",
+      "早上好呀，我是小屿。今天也不用太赶，先说说你想聊的吧。"
+    ],
+    noon: [
+      "中午好，我是小屿。忙里偷个闲，想聊点什么吗？",
+      "中午好，我是小屿。有好好吃饭吗？",
+      "中午好，我是小屿。忙到这会儿，累不累？",
+      "中午好，我是小屿。今天上午过得怎么样？",
+      "中午好，我是小屿。先歇一会儿，也可以跟我聊聊。"
+    ],
+    afternoon: [
+      "下午好，我是小屿。今天过得怎么样？",
+      "下午好，我是小屿。这会儿还忙吗？",
+      "下午好，我是小屿。有没有什么想和我说的？",
+      "下午好，我是小屿。今天到现在，还顺利吗？",
+      "下午好，我是小屿。要是有点累了，就先歇一会儿吧。"
+    ],
+    evening: [
+      "晚上好，我是小屿。今天还好吗？",
+      "晚上好，我是小屿。忙完一天了吗？",
+      "晚上好，我是小屿。今天有什么想聊聊的吗？",
+      "晚上好，我是小屿。回到自己这儿了，感觉怎么样？",
+      "晚上好，我是小屿。想安静会儿，还是和我聊聊？"
+    ],
+    night: [
+      "夜深了，我是小屿。还睡不着吗？我陪你聊会儿。",
+      "夜深了，我是小屿。还醒着的话，聊会儿吗？",
+      "夜深了，我是小屿。睡不着的话，我陪你待一会儿。",
+      "夜深了，我是小屿。心里有事的话，可以说给我听。",
+      "夜深了，我是小屿。今天要是有点累，就先歇一会儿，想说的时候我在。"
+    ]
+  };
+  var GREET_KEY = "tingyu.greet.v1";
+  function greetingPool() {
+    var h = new Date().getHours();
+    var p = h < 6 ? "night" : h < 11 ? "morning" : h < 14 ? "noon" : h < 18 ? "afternoon" : h < 23 ? "evening" : "night";
+    return GREETINGS[p];
+  }
+  function loadGreet() { try { return JSON.parse(global.localStorage.getItem(GREET_KEY)) || {}; } catch (e) { return {}; } }
+  function saveGreet(o) { try { global.localStorage.setItem(GREET_KEY, JSON.stringify(o)); } catch (e) {} }
+  function resolveGreeting(sid) {
+    sid = sid || "default";
+    var rec = loadGreet();
+    if (rec && rec.sessionId === sid && rec.text) return rec.text;
+    var pool = greetingPool();
+    var last = rec && rec.text;
+    var choices = pool.filter(function (t) { return t !== last; });
+    if (!choices.length) choices = pool;
+    var text = choices[Math.floor(Math.random() * choices.length)];
+    saveGreet({ sessionId: sid, text: text, at: Date.now() });
+    return text;
+  }
 
   function duckSvg() {
     return [
@@ -84,7 +141,7 @@
     this.bind();
     this.scheduleIdle();
     var self = this;
-    if (this.big) setTimeout(function () { self.say(pick(LINES.idle)); }, 700);
+    if (this.big) setTimeout(function () { self.say(resolveGreeting(window.__sessionId || "default")); }, 700);
   }
 
   Mascot.prototype.setMood = function (mood) {
@@ -312,6 +369,7 @@
   global.Mascot = {
     instances: instances,
     poke: function (mood) { if (instances[0]) instances[0].poke(mood || "happy"); },
-    say: function (text) { if (instances[0]) instances[0].say(text); }
+    say: function (text) { if (instances[0]) instances[0].say(text); },
+    greet: function () { if (instances[0]) instances[0].say(resolveGreeting(window.__sessionId || "default")); }
   };
 })(window);

@@ -1,5 +1,5 @@
 /* ============================================================
-   心语 Companion · 引擎层（纯逻辑，不碰 DOM，便于 Node 单测）
+   听屿 TinV · 引擎层（纯逻辑，不碰 DOM，便于 Node 单测）
    - 中文情感分析（情绪 / 效价 / 唤醒度 / 强度 / 风险 / 主题）
    - 有温度的本地回应与「必要时提问」
    - AI 对话（OpenAI 兼容，失败回退本地）
@@ -344,6 +344,7 @@
     var emo = (analysis && analysis.emotion) || "neutral";
     var intensity = (analysis && analysis.intensity) || 0;
     var seed = (analysis && analysis.wordCount) || 0;
+    var kHits = knowledgeHits(text, analysis);
 
     var lines = [];
     var empathy = pick(EMPATHY[emo] || EMPATHY.neutral, seed);
@@ -381,6 +382,12 @@
       }
     }
 
+    /* 本地模式（离线降级）也引入一条贴切的知识视角，让回应更有根据 */
+    if (kHits.length && (!analysis || analysis.risk.level === 0) && emo !== "joy") {
+      var sn = _kSnippet(kHits[0], 56).replace(/[→>].*$/, "").replace(/\s+$/, "");
+      if (sn && sn.length >= 8) lines.push("另外，有个视角也许能帮你换个角度：" + sn + "。");
+    }
+
     return {
       text: lines.filter(Boolean).join("\n"),
       question: question,
@@ -389,7 +396,8 @@
       expertId: expert ? expert.id : "",
       expertName: expert ? expert.name : "",
       tone: tone,
-      source: "local"
+      source: "local",
+      refs: _kRefs(kHits)
     };
   }
 
@@ -423,7 +431,7 @@
   }
 
   var CHAT_SYSTEM = [
-    "你是一位有温度的心理陪伴者，正在和一位用户进行一对一的温和对话。",
+    "你是「听屿」的陪伴内核（内置系统名 TinV），一位有温度的心理陪伴者，正在和一位用户进行一对一的温和对话。",
     "要求：",
     "1. 先用一两句话真正接住对方的情绪（共情、不评判、不说教），让 TA 感到被理解。",
     "2. 语气自然、温暖、口语化，像坐在对面轻声说话；不要端着、不要堆砌专业术语。",
@@ -455,12 +463,180 @@
     return L.length ? "\n\n" + L.join("\n") : "";
   }
 
+  /* ---------------- 知识检索（RAG）：按关键词从素材库蒸馏笔记里挑片段注入 ---------------- */
+
+  var _K_STOP = {
+    "我们": 1, "你们": 1, "他们": 1, "她们": 1, "一个": 1, "这个": 1, "那个": 1,
+    "就是": 1, "还是": 1, "什么": 1, "怎么": 1, "可以": 1, "自己": 1, "因为": 1,
+    "所以": 1, "但是": 1, "如果": 1, "然后": 1, "觉得": 1, "感觉": 1, "现在": 1,
+    "时候": 1, "有点": 1, "一点": 1, "真的": 1, "好像": 1, "可能": 1
+  };
+
+  function _kNorm(s) {
+    return String(s || "").toLowerCase().replace(/[^\u4e00-\u9fa5a-z0-9]/g, "");
+  }
+
+  /* 中文按 2-gram + 英文按词，产出词集合 */
+  function _kTokens(s) {
+    var set = {};
+    var t = _kNorm(s);
+    for (var i = 0; i < t.length - 1; i++) {
+      var g = t.substr(i, 2);
+      if (_K_STOP[g]) continue;
+      set[g] = 1;
+    }
+    var en = String(s || "").toLowerCase().match(/[a-z]{3,}/g) || [];
+    en.forEach(function (w) { set[w] = 1; });
+    return set;
+  }
+
+  /* 把每份笔记按 # / ## 标题切成小节 chunk */
+  function splitKnowledgeChunks(seed) {
+    var arr = Array.isArray(seed) ? seed : [];
+    var chunks = [];
+    arr.forEach(function (doc) {
+      var text = String((doc && doc.text) || "").replace(/\r\n/g, "\n");
+      var docTitle = String((doc && doc.title) || "");
+      var lines = text.split("\n");
+      var curHead = "";
+      var buf = [];
+      function flush() {
+        var body = buf.join("\n").trim();
+        if (body) chunks.push({ slug: (doc && doc.slug) || "", docTitle: docTitle, heading: curHead || docTitle, text: body });
+        buf = [];
+      }
+      lines.forEach(function (ln) {
+        var m = ln.match(/^#{1,3}\s*(.+)$/);
+        if (m) { flush(); curHead = m[1].trim(); }
+        else buf.push(ln);
+      });
+      flush();
+    });
+    return chunks;
+  }
+
+  /* 中英术语桥接：中文提问里的中文术语 → 补英文词，让中文 query 能命中英文权威源 */
+  var ZH2EN = {
+    '情绪': 'emotion', '情感': 'emotion', '感受': 'feeling', '感觉': 'feeling',
+    '焦虑': 'anxiety', '担心': 'anxiety', '抑郁': 'depression', '悲伤': 'grief sadness',
+    '幸福': 'happiness', '快乐': 'pleasure', '愉悦': 'pleasure', '痛苦': 'pain',
+    '恐惧': 'fear', '害怕': 'fear', '愤怒': 'anger', '生气': 'anger',
+    '孤独': 'loneliness', '羞耻': 'shame', '内疚': 'guilt', '宽恕': 'forgiveness',
+    '希望': 'hope', '意义': 'meaning', '死亡': 'death', '自杀': 'suicide',
+    '自我': 'self', '意识': 'consciousness', '心灵': 'mind', '意志': 'will',
+    '自由意志': 'free will', '决定论': 'determinism', '理性': 'rationality', '推理': 'reasoning',
+    '注意': 'attention', '记忆': 'memory', '知觉': 'perception', '想象': 'imagination',
+    '欲望': 'desire', '爱': 'love', '友谊': 'friendship', '信任': 'trust', '尊重': 'respect',
+    '道德': 'moral', '伦理': 'ethics', '价值': 'value', '德性': 'virtue', '美德': 'virtue',
+    '人格': 'personality', '身份': 'identity', '动机': 'motivation', '成瘾': 'addiction',
+    '治疗': 'therapy', '健康': 'health', '福祉': 'well-being', '判断': 'judgment',
+    '共情': 'empathy', '同情': 'compassion', '自尊': 'self-esteem', '压力': 'stress',
+    '应对': 'coping', '韧性': 'resilience', '正念': 'mindfulness', '无聊': 'boredom',
+    '厌恶': 'disgust', '幽默': 'humor', '美': 'beauty', '审美': 'aesthetics',
+    '行动': 'action', '自主': 'autonomy', '感受质': 'qualia', '意向性': 'intentionality',
+    '表征': 'representation', '本质': 'nature', '理论': 'theory', '哲学': 'philosophy', '心理学': 'psychology',
+    '心理障碍': 'mental disorder', '精神障碍': 'mental disorder', '人格同一性': 'personal identity'
+  };
+
+  /* 检索：用户原话 2-gram 命中权重 2，主导情绪词表命中权重 1；留高分前 k 条 */
+  function retrieveKnowledge(query, chunks, k, minScore, analysis) {
+    var qSet = _kTokens(query);
+    var qstr = String(query || "");
+    for (var zh in ZH2EN) {
+      if (qstr.indexOf(zh) >= 0) {
+        String(ZH2EN[zh]).split(/\s+/).forEach(function (w) { if (w && !qSet[w]) qSet[w] = 1; });
+      }
+    }
+    var qKeys = Object.keys(qSet);
+    if (!qKeys.length) return [];
+    var emoSet = {};
+    if (analysis && analysis.emotion && LEX[analysis.emotion] && LEX[analysis.emotion].words) {
+      emoSet = _kTokens(LEX[analysis.emotion].words.join(" "));
+    }
+    var emoKeys = Object.keys(emoSet);
+    k = k || 2; minScore = minScore == null ? 2 : minScore;
+    var scored = [];
+    (chunks || []).forEach(function (c) {
+      var cSet = _kTokens(c.heading + " " + c.text);
+      var qHit = 0, eHit = 0;
+      qKeys.forEach(function (g) { if (cSet[g]) qHit++; });
+      emoKeys.forEach(function (g) { if (cSet[g]) eHit++; });
+      var score = qHit * 2 + eHit * 2;
+      if (score >= minScore) scored.push({ chunk: c, score: score });
+    });
+    scored.sort(function (a, b) { return b.score - a.score; });
+    return scored.slice(0, k).map(function (x) { return x.chunk; });
+  }
+
+  function _kSnippet(chunk, maxLen) {
+    var s = String((chunk && chunk.text) || "")
+      .replace(/^>\s?/gm, "")
+      .replace(/^#{1,3}\s*/gm, "")
+      .replace(/[*_`]/g, "")
+      .replace(/\|/g, " ")
+      .replace(/(?:^|\s)-{2,}(?=\s|$)/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+    maxLen = maxLen || 220;
+    if (s.length > maxLen) s = s.slice(0, maxLen) + "…";
+    return s;
+  }
+
+  /* 生成注入 system 的知识段（无相关命中则返回空串，不浪费 token） */
+  function buildKnowledgeContext(query, analysis) {
+    query = String(query || "").trim();
+    if (!query) return "";
+    var base = Array.isArray(global.__knowledgeSeed) ? global.__knowledgeSeed
+      : (Array.isArray(global.TINGYU_FEED_SEED) ? global.TINGYU_FEED_SEED : []);
+    var extra = Array.isArray(global.__extraKnowledge) ? global.__extraKnowledge : [];
+    var seed = base.concat(extra);
+    if (!seed.length) return "";
+    var chunks = splitKnowledgeChunks(seed);
+    var hits = retrieveKnowledge(query, chunks, 2, 2, analysis);
+    if (!hits.length) return "";
+    var L = ["\n\n【可参考的心理学/哲学背景知识（仅在贴切时，用你自己的话自然融入；不要提来源、不要说\"研究表明\"、不要生硬堆术语；与对方处境无关就忽略）】"];
+    hits.forEach(function (c) {
+      var t = c.docTitle.replace(/^蒸馏笔记\d+[｜|]\s*/, "").replace(/^[^：:]*[：:]/, "");
+      L.push("-（" + (t || c.docTitle) + " · " + c.heading + "）" + _kSnippet(c, 220));
+    });
+    return L.join("\n");
+  }
+
+  function knowledgeHits(query, analysis) {
+    query = String(query || "").trim();
+    if (!query) return [];
+    var base = Array.isArray(global.__knowledgeSeed) ? global.__knowledgeSeed
+      : (Array.isArray(global.TINGYU_FEED_SEED) ? global.TINGYU_FEED_SEED : []);
+    var extra = Array.isArray(global.__extraKnowledge) ? global.__extraKnowledge : [];
+    var seed = base.concat(extra);
+    if (!seed.length) return [];
+    return retrieveKnowledge(query, splitKnowledgeChunks(seed), 2, 2, analysis);
+  }
+
+  function _kRefs(hits) {
+    return (hits || []).map(function (c) {
+      return { title: c.docTitle || "", heading: c.heading || "", snippet: _kSnippet(c, 200) };
+    });
+  }
+
   function buildChatMessages(history, analysis, expert) {
     var system = CHAT_SYSTEM;
     system += buildRefNote(global.__chatRef);
+    if (global.__chatMemory && global.__chatMemory.length) {
+      system += "\n\n【关于这位用户的长期记忆（供参考，帮助连贯理解，别直接念出来）】\n" + global.__chatMemory.join("\n");
+    }
+    if (global.__chatSummary) {
+      system += "\n\n【更早对话的摘要（已压缩，供参考）】\n" + global.__chatSummary;
+    }
     if (expert) {
       system += "\n\n【你可以借用这个人的视角与提问风格（不要冒充本人，也不要假装是TA本人在说话）】\n" + expertToText(expert);
     }
+    var lastUser = "";
+    for (var hi = (history || []).length - 1; hi >= 0; hi--) {
+      var hm = history[hi];
+      if (hm && hm.role === "user" && hm.text) { lastUser = hm.text; break; }
+    }
+    system += buildKnowledgeContext(lastUser, analysis);
     system += "\n\n【此刻对用户上一条话的情感判断（供参考，别直接念出来）】" +
       "主导情绪=" + (analysis ? analysis.emotionLabel : "未知") +
       "，强度=" + (analysis ? analysis.intensity : 0) + "/100" +
@@ -468,13 +644,62 @@
       "，显著主题=" + (analysis && analysis.themes.length ? analysis.themes.join("、") : "未识别");
 
     var msgs = [{ role: "system", content: system }];
-    var recent = (history || []).slice(-12);
+    var keep = global.__chatRecent || 12;
+    var recent = (history || []).slice(-keep);
     recent.forEach(function (m) {
       if (m && (m.role === "user" || m.role === "assistant") && m.text) {
         msgs.push({ role: m.role, content: String(m.text) });
       }
     });
     return msgs;
+  }
+
+  function extractMemory(messages) {
+    var out = [], seen = {};
+    (messages || []).forEach(function (m) {
+      if (!m || m.role !== "user" || !m.text) return;
+      var a = m.analysis || analyzeEmotion(m.text);
+      var txt = String(m.text).trim();
+      if (txt.length < 4) return;
+      var themes = (a.themes || []).slice(0, 2).join("、");
+      var key = themes + "|" + a.emotion;
+      if (seen[key]) return;
+      seen[key] = 1;
+      out.push(themes ? ("用户在意/近况：" + themes + "（情绪偏" + a.emotionLabel + "）") : ("用户表达：" + txt.slice(0, 18) + "（" + a.emotionLabel + "）"));
+    });
+    return out.slice(0, 6);
+  }
+
+  function compressLocal(messages) {
+    var msgs = messages || [];
+    if (!msgs.length) return "";
+    var norm = msgs.map(function (m) { return (m && m.role === "user" && !m.analysis) ? Object.assign({}, m, { analysis: analyzeEmotion(m.text) }) : m; });
+    var sum = summarizeConversation(norm);
+    var pts = [];
+    msgs.forEach(function (m) { if (m && m.role === "user" && m.text) pts.push(String(m.text).trim().slice(0, 24)); });
+    var head = "更早共 " + sum.turns + " 轮，主导情绪：" + (sum.dominantEmotion || "—") + "，走向：" + sum.trend + "。";
+    var tail = pts.slice(0, 6).map(function (t) { return "· " + t; }).join(" ");
+    return head + (tail ? " 用户曾说：" + tail : "");
+  }
+
+  async function distillMemoryAI(history, settings) {
+    var plain = (history || []).filter(function (m) { return m.role === "user" && m.text; }).slice(-12).map(function (m) { return "- " + m.text; }).join("\n");
+    if (!plain) return [];
+    var raw = await postChat(settings, [
+      { role: "system", content: "你是记忆整理器。从下列用户发言中提炼 3-6 条关于该用户的长期事实/偏好/近况/情绪模式，每条一句话，去除隐私敏感细节，不要复述原句。只输出 JSON：{\"memory\":[\"...\"]}" },
+      { role: "user", content: plain }
+    ], true, { maxTokens: 500, temperature: 0.3 });
+    return Array.isArray(raw.memory) ? raw.memory.filter(function (s) { return s && String(s).trim(); }).map(function (s) { return String(s).trim(); }).slice(0, 6) : [];
+  }
+
+  async function compressAI(history, settings) {
+    var plain = (history || []).map(function (m) { return (m.role === "user" ? "用户：" : "助手：") + m.text; }).join("\n");
+    if (!plain) return "";
+    var raw = await postChat(settings, [
+      { role: "system", content: "把这段对话压缩成 120 字内的要点摘要，保留关键处境、情绪与未解决的问题。只输出 JSON：{\"summary\":\"...\"}" },
+      { role: "user", content: plain }
+    ], true, { maxTokens: 400, temperature: 0.3 });
+    return String(raw.summary || "").trim();
   }
 
   async function postChat(settings, messages, withJsonFormat, opts) {
@@ -515,6 +740,12 @@
   }
 
   async function aiReply(history, analysis, expert, settings) {
+    var lastUser = "";
+    for (var hi = (history || []).length - 1; hi >= 0; hi--) {
+      var hm = history[hi];
+      if (hm && hm.role === "user" && hm.text) { lastUser = hm.text; break; }
+    }
+    var kHits = knowledgeHits(lastUser, analysis);
     var raw = await postChat(settings, buildChatMessages(history, analysis, expert), true, {
       temperature: 0.75,
       maxTokens: 600
@@ -528,7 +759,8 @@
       questionFrom: expert ? "expert" : "ai",
       expertId: expert ? expert.id : "",
       expertName: expert ? expert.name : "",
-      source: "ai"
+      source: "ai",
+      refs: _kRefs(kHits)
     };
   }
 
@@ -667,6 +899,13 @@
     distillExpert: distillExpert,
     normalizeExpert: normalizeExpert,
     summarizeConversation: summarizeConversation,
+    splitKnowledgeChunks: splitKnowledgeChunks,
+    retrieveKnowledge: retrieveKnowledge,
+    buildKnowledgeContext: buildKnowledgeContext,
+    extractMemory: extractMemory,
+    compressLocal: compressLocal,
+    distillMemoryAI: distillMemoryAI,
+    compressAI: compressAI,
     RISK_HIGH: RISK_HIGH,
     RISK_MID: RISK_MID
   };

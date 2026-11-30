@@ -3,9 +3,20 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>心语 Companion · 最新版 · 有温度的情感陪伴</title>
-<meta name="description" content="会读懂情绪、会在合适时机追问、说话有温度的情感陪伴助手，内置 100 位心理学专家视角与女娲式人物蒸馏。" />
+<title>听屿 TinV · 最新版 · 有温度的情感陪伴</title>
+<meta name="description" content="会读懂情绪、会在合适时机追问、说话有温度的情感陪伴助手，内置 100 位心理学专家视角与人物速写。" />
 <link rel="stylesheet" href="styles.css" />
+  <link rel="icon" type="image/png" href="assets/favicon-32.png" />
+  <script>
+    (function () {
+      try {
+        var dev = new URLSearchParams(location.search).get("dev") === "1"
+          || localStorage.getItem("tingyu.dev") === "1";
+        if (dev) document.documentElement.classList.add("is-dev");
+        if (location.protocol === "file:") window.__API_BASE = "http://localhost:8787";
+      } catch (e) {}
+    })();
+  </script>
 </head>
 <body>
 <div class="ambient" aria-hidden="true"></div>
@@ -14,10 +25,10 @@
 <div class="shell">
   <aside class="rail">
     <div class="brand">
-      <div class="brand-mark" aria-hidden="true"><span class="bm-heart"></span></div>
+      <div class="brand-mark"><img src="assets/logo.png" alt="听屿" /></div>
       <div class="brand-text">
-        <strong>心语</strong>
-        <span>COMPANION</span>
+        <strong>听屿</strong>
+        <span>TinV</span>
       </div>
     </div>
 
@@ -29,13 +40,19 @@
         <span class="nav-idx">02</span><span class="nav-label">专家库</span>
       </button>
       <button class="nav-item" data-view="distill">
-        <span class="nav-idx">03</span><span class="nav-label">女娲蒸馏</span>
+        <span class="nav-idx">03</span><span class="nav-label">人物速写</span>
       </button>
       <button class="nav-item" data-view="history">
         <span class="nav-idx">04</span><span class="nav-label">会话回看</span>
       </button>
       <button class="nav-item" data-view="forge">
         <span class="nav-idx">05</span><span class="nav-label">对话工坊</span>
+      </button>
+      <button class="nav-item" data-view="notebook">
+        <span class="nav-idx">06</span><span class="nav-label">小话本</span>
+      </button>
+      <button class="nav-item" data-view="feed">
+        <span class="nav-idx">07</span><span class="nav-label">素材库</span>
       </button>
     </nav>
 
@@ -69,18 +86,19 @@
     <div class="views">
       <!-- ============ 01 陪伴对谈 ============ -->
       <section class="view" id="view-chat">
-        <div class="chat-grid">
-          <div class="card chat-main">
+        <div class="chat-shell">
+          <div class="chat-main">
             <div class="chat-head">
-              <div class="chat-head-left">
-                <span class="eyebrow">CONVERSATION</span>
-                <div class="chat-expert" id="chatExpertChip">
-                  <span class="ce-av" id="chatExpertAv">心</span>
-                  <span class="ce-name" id="chatExpertName">通用陪伴</span>
-                  <button class="linkbtn" id="btnPickExpert">切换视角</button>
-                </div>
+              <div class="chat-expert" id="chatExpertChip">
+                <span class="ce-av" id="chatExpertAv">心</span>
+                <span class="ce-name" id="chatExpertName">通用陪伴</span>
+                <button class="linkbtn" id="btnPickExpert">切换视角</button>
               </div>
-              <span class="chip" id="chatTurnChip">0 轮</span>
+              <div class="chat-head-right">
+                <button class="emo-badge" id="emoBadge" data-emotion="neutral"><span class="eb-dot"></span><span class="eb-text">待聊</span></button>
+                <span class="chip" id="chatTurnChip">0 轮</span>
+                <button class="iconbtn" id="btnOpenDrawer" title="情绪与参照" aria-label="情绪与参照">☰</button>
+              </div>
             </div>
 
             <div class="chat-stream" id="chatStream">
@@ -97,40 +115,33 @@
               </div>
             </div>
 
-            <div class="composer" id="composer">
-              <textarea id="chatInput" rows="1" placeholder="此刻的你，想说点什么…（Enter 发送，Shift+Enter 换行）"></textarea>
-              <div class="composer-actions">
-                <button class="iconbtn-mic" id="btnMic" title="语音输入" aria-label="语音输入">
-                  <span class="mic-dot"></span>
-                </button>
-                <button class="btn primary" id="btnSend"><span class="btn-label">发送</span><span class="spinner" aria-hidden="true"></span></button>
+            <div class="composer-wrap">
+              <div class="composer" id="composer">
+                <textarea id="chatInput" rows="1" placeholder="此刻的你，想说点什么…（Enter 发送，Shift+Enter 换行）"></textarea>
+                <div class="composer-actions">
+                  <button class="iconbtn-mic" id="btnMic" title="语音输入" aria-label="语音输入"><span class="mic-dot"></span></button>
+                  <button class="btn primary" id="btnSend"><span class="btn-label">发送</span><span class="spinner" aria-hidden="true"></span></button>
+                </div>
               </div>
+              <p class="mode-hint" id="chatHint">本地共情模式：完全离线，不联网也能安心说。</p>
             </div>
-            <p class="mode-hint" id="chatHint">本地共情模式：完全离线，不联网也能安心说。</p>
           </div>
 
-          <aside class="chat-side">
+          <aside class="chat-side" id="chatSide">
+            <div class="drawer-head"><span class="eyebrow">情绪与对话参照</span><button class="iconbtn" id="btnCloseDrawer" aria-label="关闭">×</button></div>
             <div class="card emo-card">
               <div class="card-head compact">
                 <div><span class="eyebrow">EMOTION / 情绪雷达</span><h2>此刻的感受</h2></div>
                 <span class="emo-dot" id="emoDot" style="background:var(--muted)"></span>
               </div>
-              <div id="emoEmpty" class="emo-empty">
-                你说第一句话后，这里会实时呈现出情绪的温度、强度与走向。
-              </div>
+              <div id="emoEmpty" class="emo-empty">你说第一句话后，这里会实时呈现出情绪的温度、强度与走向。</div>
               <div id="emoPanel" hidden>
-                <div class="emo-title">
-                  <strong id="emoLabel">平静</strong>
-                  <span id="emoTag" class="emo-tag">强度 0</span>
-                </div>
+                <div class="emo-title"><strong id="emoLabel">平静</strong><span id="emoTag" class="emo-tag">强度 0</span></div>
                 <div class="emo-bar-row"><label>效价</label><div class="track"><span id="emoValenceFill"></span></div></div>
                 <div class="emo-bar-row"><label>唤醒</label><div class="track arousal"><span id="emoArousalFill"></span></div></div>
                 <div class="emo-bar-row"><label>强度</label><div class="track intensity"><span id="emoIntensityFill"></span></div></div>
                 <div class="emo-themes" id="emoThemes"></div>
-                <div class="emo-trend">
-                  <div class="emo-trend-head"><span>情绪走向</span><b id="emoTrendText">—</b></div>
-                  <svg id="emoTrendSvg" viewBox="0 0 240 56" preserveAspectRatio="none"></svg>
-                </div>
+                <div class="emo-trend"><div class="emo-trend-head"><span>情绪走向</span><b id="emoTrendText">—</b></div><svg id="emoTrendSvg" viewBox="0 0 240 56" preserveAspectRatio="none"></svg></div>
                 <p class="emo-note" id="emoNote"></p>
               </div>
             </div>
@@ -139,10 +150,7 @@
               <span class="eyebrow">PERSPECTIVE / 当前视角</span>
               <div class="se-body">
                 <div class="se-av" id="sideExpertAv">心</div>
-                <div>
-                  <strong id="sideExpertName">通用陪伴</strong>
-                  <p id="sideExpertLine">以倾听与共情为主，不预设流派。</p>
-                </div>
+                <div><strong id="sideExpertName">通用陪伴</strong><p id="sideExpertLine">以倾听与共情为主，不预设流派。</p></div>
               </div>
               <button class="btn quiet full" id="btnChangeExpert">从专家库换一个视角</button>
             </div>
@@ -159,6 +167,7 @@
 
             <p class="side-note">不做诊断、不替代治疗。若正处强烈痛苦，请联系信任的人或拨打 <b>12356</b>。</p>
           </aside>
+          <div class="drawer-mask" id="drawerMask" hidden></div>
         </div>
       </section>
 
@@ -179,12 +188,12 @@
         <div class="empty-inline" id="expertEmpty" hidden>没有匹配的专家，换个关键词试试。</div>
       </section>
 
-      <!-- ============ 03 女娲蒸馏 ============ -->
+      <!-- ============ 03 人物速写 ============ -->
       <section class="view" id="view-distill" hidden>
         <div class="distill-grid">
           <div class="card" id="distillFormCard">
             <div class="card-head">
-              <div><span class="eyebrow">NUWA / 女娲</span><h2>把一个人蒸馏成陪伴视角</h2></div>
+              <div><span class="eyebrow">PERSONA / 人物速写</span><h2>把一个人提炼成陪伴视角</h2></div>
               <span class="chip" id="corpusChip">0 字</span>
             </div>
             <p class="distill-lead">把某个你欣赏的人（咨询师、作者、博主、长辈）的真实语料喂进来，提炼 TA 安慰和提问的方式，之后可以用 TA 的视角陪你对话。</p>
@@ -193,7 +202,7 @@
               <label class="field"><span class="field-label">身份 / 流派</span><input id="dIdentity" type="text" placeholder="如 人本取向咨询师" /></label>
             </div>
             <div class="field-row">
-              <label class="field"><span class="field-label">蒸馏强度</span>
+              <label class="field"><span class="field-label">提炼强度</span>
                 <select id="dDepth">
                   <option value="standard">标准（2–3 个心智模型）</option>
                   <option value="deep">深度（更多提问与反模式）</option>
@@ -202,13 +211,13 @@
               <label class="field"><span class="field-label">适合场景（可选）</span><input id="dBestFor" type="text" placeholder="如 焦虑、亲密关系" /></label>
             </div>
             <label class="field"><span class="field-label">语料 <em>必填</em></span>
-              <textarea id="dCorpus" rows="10" placeholder="把这个人的文章、访谈、回复、讲课内容粘进来，用空行分隔。建议 800 字以上，蒸馏会更准。"></textarea>
+              <textarea id="dCorpus" rows="10" placeholder="把这个人的文章、访谈、回复、讲课内容粘进来，用空行分隔。建议 800 字以上，提炼会更准。"></textarea>
             </label>
             <div class="composer-foot">
-              <button class="btn primary" id="btnDistill"><span class="btn-label">开始蒸馏</span><span class="spinner" aria-hidden="true"></span></button>
+              <button class="btn primary" id="btnDistill"><span class="btn-label">开始提炼</span><span class="spinner" aria-hidden="true"></span></button>
               <button class="btn quiet" id="btnGoExperts">看看专家库</button>
             </div>
-            <p class="mode-hint" id="distillHint">蒸馏需要 AI 接口。没配置时，也可以直接在专家库挑一个内置视角。</p>
+            <p class="mode-hint" id="distillHint">提炼需要 AI 接口。没配置时，也可以直接在专家库挑一个内置视角。</p>
           </div>
 
           <div class="card distill-result" id="distillResultCard" hidden></div>
@@ -247,6 +256,60 @@
           <iframe id="forgeFrame" class="forge-frame" src="about:blank" title="对话情感工坊" loading="lazy"></iframe>
         </div>
       </section>
+
+      <!-- ============ 06 小话本 ============ -->
+      <section class="view" id="view-notebook" hidden>
+        <div class="notebook-head">
+          <div>
+            <span class="eyebrow">NOTEBOOK / 小话本</span>
+            <p class="lead">把对话里打动你的句子、小屿的碎碎念收进来，低落时翻一翻。</p>
+          </div>
+          <div class="notebook-actions">
+            <button class="btn quiet" id="btnExportNotes">导出 .txt</button>
+            <button class="btn quiet" id="btnClearNotes">清空</button>
+          </div>
+        </div>
+        <div class="card note-add">
+          <textarea id="noteInput" rows="2" placeholder="写一句想留给自己的话…（也可在对话里点「收藏」）"></textarea>
+          <div class="note-add-foot">
+            <div class="note-mood-pick"><span class="mode-hint">心情</span><select id="noteMoodPick"></select></div>
+            <button class="btn primary" id="btnAddNote">记下</button>
+          </div>
+        </div>
+        <div class="note-filters" id="noteFilters"></div>
+        <div class="note-list" id="noteList"></div>
+        <div class="empty-inline" id="noteEmpty" hidden>还没有话本。去聊两句，点消息上的「收藏」试试。</div>
+      </section>
+      <!-- ============ 07 素材库（投喂接口） ============ -->
+      <section class="view" id="view-feed" hidden>
+        <div class="feed-head">
+          <div>
+            <span class="eyebrow">FEED / 素材库</span>
+            <p class="lead">投喂文学作品与视频，作为「人物速写」和对话学习的语料。文本存本机；视频仅存档、不抓取解析。</p>
+          </div>
+        </div>
+        <div class="card feed-add">
+          <div class="field-row">
+            <label class="field"><span class="field-label">类型</span><select id="feedType"><option value="literature">文学作品</option><option value="video">视频</option></select></label>
+            <label class="field"><span class="field-label">标题</span><input id="feedTitle" type="text" placeholder="如《小王子》节选 / 某访谈视频" /></label>
+          </div>
+          <label class="field"><span class="field-label">正文 / 字幕文本</span><textarea id="feedText" rows="5" placeholder="粘贴文学作品全文，或视频字幕／转写文本…"></textarea></label>
+          <label class="field" id="feedUrlWrap" style="display:none"><span class="field-label">视频链接（可选）</span><input id="feedUrl" type="text" placeholder="https://…" /></label>
+          <div class="field-row">
+            <label class="field"><span class="field-label">上传文件（.txt/.md 读取文本；视频仅记名）</span><input id="feedFile" type="file" accept=".txt,.md,.markdown,text/plain,video/*" /></label>
+            <label class="field"><span class="field-label">用途备注</span><input id="feedNote" type="text" placeholder="如 用于人物速写·某作者" /></label>
+          </div>
+          <div class="feed-foot"><span class="mode-hint">文本保存于本机；视频不解析，仅存档与记录链接。</span><button class="btn primary" id="feedSubmit">投喂</button></div>
+        </div>
+        <div class="card feed-add kb-link">
+          <label class="field"><span class="field-label">知识链接（后端抓取 + 大模型蒸馏，丰富对话）</span><input id="kbUrl" type="text" placeholder="粘贴文章 / 视频链接，如 https://…" /></label>
+          <div class="feed-foot"><span class="mode-hint" id="kbStatus">需本地启动后端：node emotion/server.js；贴链接点「学习」，抓取正文并蒸馏入库，对话时会被检索引用。</span><button class="btn primary" id="kbLearn">学习</button></div>
+        </div>
+        <div class="kb-list feed-list" id="kbList"></div>
+        <div class="empty-inline" id="kbEmpty" hidden>还没有学过链接。贴一条链接点「学习」，后端会抓正文并蒸馏成可检索知识。</div>
+        <div class="feed-list" id="feedList"></div>
+        <div class="empty-inline" id="feedEmpty" hidden>还没有素材。投喂一段文学或视频链接，就能用于人物速写与对话学习。</div>
+      </section>
     </div>
   </main>
 </div>
@@ -275,6 +338,17 @@
       <label class="field"><span class="field-label">API Key</span><input id="setKey" type="password" placeholder="sk-..." autocomplete="off" /></label>
     </div>
     <label class="checkline"><input id="setPersist" type="checkbox" checked /><span>在这台设备上记住 Key（关闭则仅本次会话有效）</span></label>
+    <div class="mem-config">
+      <span class="eyebrow">MEMORY / 记忆与长对话</span>
+      <label class="checkline"><input id="setMemoryOn" type="checkbox" checked /><span>开启长期记忆（跨对话记住你的近况与偏好）</span></label>
+      <label class="checkline"><input id="setCompressOn" type="checkbox" checked /><span>开启长对话压缩（早期对话自动摘要，节省上下文）</span></label>
+      <div class="field-row">
+        <label class="field"><span class="field-label">保留最近消息条数</span><input id="setKeepRecent" type="number" min="4" max="40" value="12" /></label>
+        <label class="field"><span class="field-label">超过多少条开始压缩</span><input id="setCompressAt" type="number" min="8" max="80" value="24" /></label>
+      </div>
+      <div class="mem-list-head"><span class="field-label">已记住的（可删除）</span><button class="linkbtn" id="btnClearMemory">清空记忆</button></div>
+      <div class="mem-list" id="memList"></div>
+    </div>
     <div class="modal-foot">
       <button class="btn quiet" id="btnTestAI">测试连接</button>
       <button class="btn primary" id="btnSaveSettings">保存</button>
@@ -329,7 +403,7 @@
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-<div class="mascot-fab" id="mascotFab" aria-label="鸭鸭伙伴"></div>
+<div class="mascot-fab" id="mascotFab" aria-label="小屿伙伴"></div>
 
 <script src="experts-core.js"></script>
 <script src="experts-01.js"></script>
@@ -349,5 +423,8 @@
 <script src="engine.js"></script>
 <script src="app.js"></script>
 <script src="mascot.js"></script>
+<script src="feed-seed.js"></script>
+<script src="feed.js"></script>
+<script src="knowledge-link.js"></script>
 </body>
 </html>
