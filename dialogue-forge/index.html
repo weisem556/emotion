@@ -1,0 +1,325 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>对话情感工坊 · DialogueForge</title>
+<meta name="description" content="从视频字幕与文学作品里学对话，蒸馏语言指纹，用「局子」（情境）把日常对话的情感推到升华，每段都标注借鉴出处、可核对原文。" />
+<link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+<div class="ambient" aria-hidden="true"></div>
+<div class="grain" aria-hidden="true"></div>
+
+<div class="shell">
+  <aside class="rail">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true"><span class="bm-q1"></span><span class="bm-q2"></span></div>
+      <div class="brand-text">
+        <strong>DialogueForge</strong>
+        <span>对话情感工坊</span>
+      </div>
+    </div>
+
+    <nav class="nav" aria-label="主导航">
+      <button class="nav-item active" data-view="corpus">
+        <span class="nav-idx">01</span><span class="nav-label">素材库</span>
+      </button>
+      <button class="nav-item" data-view="forge">
+        <span class="nav-idx">02</span><span class="nav-label">工坊</span>
+      </button>
+      <button class="nav-item" data-view="setpieces">
+        <span class="nav-idx">03</span><span class="nav-label">局子库</span>
+      </button>
+      <button class="nav-item" data-view="skill">
+        <span class="nav-idx">04</span><span class="nav-label">内化 Skill</span>
+      </button>
+      <button class="nav-item" data-view="connect">
+        <span class="nav-idx">05</span><span class="nav-label">接入 · 导出</span>
+      </button>
+    </nav>
+
+    <div class="rail-foot">
+      <div class="rail-mini">
+        <button class="linkbtn" id="btnExportAll">导出全部</button>
+        <button class="linkbtn" id="btnImportAll">导入</button>
+        <input type="file" id="fileImportAll" accept="application/json,.json" hidden />
+      </div>
+      <p class="rail-hint" id="railHint">本地规则模式 · 无需 Key</p>
+    </div>
+  </aside>
+
+  <main class="main">
+    <header class="topbar">
+      <div class="topbar-title">
+        <h1 id="viewTitle">对话素材库</h1>
+        <p id="viewSub">录入视频字幕、文学或影视里的对话，蒸馏出语言指纹与情绪基调，供生成时参照。</p>
+      </div>
+      <div class="topbar-actions">
+        <span class="pill" id="aiStatus"><i></i>规则模式</span>
+        <button class="btn ghost" id="btnQuickForge">去工坊生成</button>
+      </div>
+    </header>
+
+    <div class="views">
+      <!-- ============ 01 素材库 ============ -->
+      <section class="view" id="view-corpus">
+        <div class="split">
+          <div class="card">
+            <div class="card-head">
+              <div><span class="eyebrow">INPUT / 01</span><h2>录入对话素材</h2></div>
+              <span class="chip" id="matChip">0 字</span>
+            </div>
+            <p class="lead">一行一句，形如「角色：台词」；旁白/动作行直接写也行。系统会解析角色、统计语言指纹，并判断情绪基调。</p>
+
+            <div class="import-row">
+              <div class="upload-zone" id="matVideoZone" role="button" tabindex="0">
+                <input type="file" id="matVideoFile" accept="video/*" hidden />
+                <div class="uz-icon" aria-hidden="true"><span></span></div>
+                <div class="uz-text">
+                  <strong>从视频学对话</strong>
+                  <span>上传视频，自动转写字幕并填入下方原文</span>
+                </div>
+                <span class="uz-act">选择视频</span>
+              </div>
+              <button class="btn quiet import-file-btn" id="btnImportText">导入文学 / 字幕文件</button>
+              <input type="file" id="matTextFile" accept=".txt,.md,.markdown,text/plain" hidden />
+            </div>
+            <div class="video-note" id="matVideoNote" hidden></div>
+
+            <div class="field-row">
+              <label class="field"><span class="field-label">作品 / 出处名称 <em>必填</em></span>
+                <input id="matTitle" type="text" placeholder="如：电影《一一》片段 / 原创示例 / 红楼梦" /></label>
+              <label class="field"><span class="field-label">作者 / 来源</span>
+                <input id="matAuthor" type="text" placeholder="如：杨德昌 / 曹雪芹 / 本人原创" /></label>
+            </div>
+            <div class="field-row">
+              <label class="field"><span class="field-label">类型</span>
+                <select id="matType">
+                  <option value="video">视频 / 影视</option>
+                  <option value="literature">文学作品</option>
+                  <option value="sample">原创示例</option>
+                  <option value="other">其他</option>
+                </select>
+              </label>
+              <label class="field"><span class="field-label">场景标签（逗号分隔）</span>
+                <input id="matTags" type="text" placeholder="如：告别,遗憾" /></label>
+            </div>
+            <label class="field"><span class="field-label">对话原文 <em>必填</em></span>
+              <textarea id="matRaw" rows="9" placeholder="她说：这么晚了，你还送啊。&#10;他说：送都送了，不差这一站。&#10;她沉默了一会儿，说：以后……大概不会再见了吧。"></textarea>
+            </label>
+            <div class="parse-preview" id="matParsePreview">粘贴后点「解析预览」，这里会显示解析到的角色、轮数与情绪基调。</div>
+            <div class="composer-foot">
+              <button class="btn quiet" id="btnParse">解析预览</button>
+              <button class="btn primary" id="btnSaveMaterial">存入素材库并蒸馏</button>
+              <button class="btn ghost" id="btnLoadSamples">载入内置示例</button>
+              <button class="btn ghost" id="btnLoadLibrary">载入名著库（100 部）</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head compact">
+              <div><span class="eyebrow">CORPUS / 已学素材</span><h2>语言风格卡</h2></div>
+              <span class="chip" id="matCount">0 条</span>
+            </div>
+            <div id="matList" class="mat-list"></div>
+            <div class="empty-inline" id="matEmpty">素材库还是空的。先把一段对话贴进左侧，或点「载入内置示例」快速体验。</div>
+            <p class="mode-hint">素材只存在这台设备的浏览器里，不上传。示例为原创仿写与公版文本，仅用于演示格式。</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============ 02 工坊 ============ -->
+      <section class="view" id="view-forge" hidden>
+        <div class="split">
+          <div class="card">
+            <div class="card-head">
+              <div><span class="eyebrow">FORGE / 02</span><h2>设一个局子，生成对话</h2></div>
+              <span class="chip" id="forgeMode">规则模式</span>
+            </div>
+            <label class="field"><span class="field-label">选一个局子（情境）</span>
+              <select id="fgSetpiece"></select></label>
+            <div class="setpiece-info" id="fgSetpieceInfo"></div>
+
+            <label class="field"><span class="field-label">参照哪种语言风格</span>
+              <select id="fgStyle"></select></label>
+
+            <div class="field-row">
+              <label class="field"><span class="field-label">角色 A</span><input id="fgCharA" type="text" placeholder="她" /></label>
+              <label class="field"><span class="field-label">角色 B</span><input id="fgCharB" type="text" placeholder="他" /></label>
+            </div>
+            <label class="field"><span class="field-label">两个人的关系</span>
+              <input id="fgRelation" type="text" placeholder="如：分手前夜 / 十年未见的老友 / 刚和解的夫妻" /></label>
+            <label class="field"><span class="field-label">这段对话你想表达什么</span>
+              <input id="fgGoal" type="text" placeholder="如：想挽回又说不出口 / 装作不在意其实很在意" /></label>
+            <div class="composer-foot">
+              <button class="btn primary" id="btnForge"><span class="btn-label">开始生成</span><span class="spinner" aria-hidden="true"></span></button>
+              <button class="btn quiet" id="btnDemoForge">载入示例</button>
+            </div>
+            <p class="mode-hint" id="forgeHint">未配置模型时用本地规则生成：按「局子模板 + 语言指纹」拼接，每段附可核对出处。配置模型后更自然。</p>
+          </div>
+
+          <div class="card result">
+            <div class="report-empty" id="forgeEmpty">
+              <div class="empty-glyph" aria-hidden="true"><span class="eg-line"></span><span class="eg-line"></span><span class="eg-line short"></span><span class="eg-dot"></span></div>
+              <h3>生成的对话会出现在这里</h3>
+              <p>选好局子和风格，点「开始生成」。你会得到一段带情绪弧线的日常对话，每段台词都标注它借鉴自哪个作品、哪一句原文。</p>
+              <ul class="empty-points">
+                <li><b>有情绪</b>按「克制 → 试探 → 破防 → 升华」推进，不是平铺直叙</li>
+                <li><b>有出处</b>每段可展开看它借鉴的素材原文，并标注是否已核实</li>
+                <li><b>可导出</b>一键复制/导出 Markdown，带走你的对话稿</li>
+              </ul>
+            </div>
+            <div id="forgeResult" class="report-body" hidden></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============ 03 局子库 ============ -->
+      <section class="view" id="view-setpieces" hidden>
+        <div class="sp-toolbar">
+          <p class="sp-lead"><b>局子</b>就是让情感升华的情境容器：一个具体场景 + 几个关键桥段 + 一条情绪弧线。选一个，对话就自带戏剧张力。</p>
+        </div>
+        <div class="sp-grid" id="spGrid"></div>
+
+        <div class="card sp-add">
+          <div class="card-head compact"><div><span class="eyebrow">CUSTOM</span><h2>自定义一个局子</h2></div></div>
+          <div class="field-row">
+            <label class="field"><span class="field-label">名称 <em>必填</em></span><input id="spName" type="text" placeholder="如：凌晨的便利店" /></label>
+            <label class="field"><span class="field-label">类别</span>
+              <select id="spCategory">
+                <option value="告别">告别</option><option value="重逢">重逢</option>
+                <option value="冲突">冲突</option><option value="亲密">亲密</option><option value="失去">失去</option>
+              </select>
+            </label>
+          </div>
+          <label class="field"><span class="field-label">一句话描述</span><input id="spSummary" type="text" placeholder="如：值夜班的人和一个不肯回家的客人，聊到天亮。" /></label>
+          <label class="field"><span class="field-label">关键桥段（逗号分隔）</span><input id="spBeats" type="text" placeholder="如：递过去一杯热咖啡,问「你怎么还不走」,天亮时各自离开" /></label>
+          <label class="field"><span class="field-label">升华手法（逗号分隔，可选）</span><input id="spTechniques" type="text" placeholder="如：用日常动作写孤独,以天亮收尾" /></label>
+          <div class="composer-foot"><button class="btn primary" id="btnAddSetpiece">加入局子库</button></div>
+        </div>
+      </section>
+
+      <!-- ============ 04 内化 Skill ============ -->
+      <section class="view" id="view-skill" hidden>
+        <div class="skill-grid">
+          <div class="card">
+            <div class="card-head">
+              <div><span class="eyebrow">SKILL / 04</span><h2>把学到的对话内化成 Skill</h2></div>
+              <span class="chip" id="skillReady">0 条素材</span>
+            </div>
+            <p class="lead">
+              把当前素材的语言指纹、局子库和溯源规则打包成一份 SKILL.md。装到项目的 skill 目录后，模型下次遇到"写对话"就会自动按你学到的风格来。
+            </p>
+            <div class="field-row">
+              <label class="field"><span class="field-label">Skill 名称（英文短名）</span>
+                <input id="skillName" type="text" placeholder="my-dialogue-style" /></label>
+              <label class="field"><span class="field-label">题材 / 场景</span>
+                <input id="skillScene" type="text" placeholder="如：都市日常、告别与重逢" /></label>
+            </div>
+            <label class="field"><span class="field-label">默认情绪弧线</span>
+              <select id="skillArc">
+                <option>克制 → 试探 → 破防 → 升华</option>
+                <option>轻松 → 试探 → 认真 → 留白</option>
+                <option>冲突 → 对抗 → 松动 → 和解</option>
+              </select>
+            </label>
+            <div class="composer-foot">
+              <button class="btn primary" id="btnBuildSkill">生成 SKILL.md</button>
+              <button class="btn quiet" id="btnCopySkill">复制</button>
+              <button class="btn quiet" id="btnDownloadSkill">下载 .md</button>
+            </div>
+            <p class="mode-hint">
+              生成内容包含：frontmatter、触发条件、工作流、铁律、你素材里蒸馏出的语言指纹，以及当前局子清单。可直接放进 `.codeartsdoer/skills/&lt;name&gt;/SKILL.md`。
+            </p>
+          </div>
+
+          <div class="card skill-preview-card">
+            <div class="card-head compact">
+              <div><span class="eyebrow">PREVIEW</span><h2>SKILL.md 预览</h2></div>
+            </div>
+            <div class="code-block">
+              <div class="code-head"><span id="skillPath">.codeartsdoer/skills/&lt;name&gt;/SKILL.md</span></div>
+              <pre id="skillPreview">点「生成 SKILL.md」，这里会显示完整内容。</pre>
+            </div>
+            <p class="mode-hint">
+              安装：在项目根目录建 `.codeartsdoer/skills/&lt;name&gt;/`，放入 SKILL.md。需要更细的风格参照时，再把下面的风格卡与局子清单放进 `references/`。
+            </p>
+            <div class="export-grid">
+              <button class="btn quiet" id="btnDownloadStyle">导出风格卡 JSON</button>
+              <button class="btn quiet" id="btnDownloadSetpieces">导出局子 JSON</button>
+              <button class="btn quiet" id="btnDownloadLibrary">导出名著库 JSON</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============ 05 接入与导出 ============ -->
+      <section class="view" id="view-connect" hidden>
+        <div class="connect-grid">
+          <div class="card">
+            <div class="card-head"><div><span class="eyebrow">MODEL</span><h2>接入大模型（可选）</h2></div><span class="chip" id="cfgState">未配置</span></div>
+            <p class="lead">接上任意 OpenAI 兼容接口，生成会更自然、更懂言外之意。Key 只存在本机浏览器，不上传。</p>
+            <label class="field"><span class="field-label">服务商预设</span>
+              <select id="setProvider">
+                <option value="deepseek">DeepSeek</option>
+                <option value="moonshot">Moonshot (Kimi)</option>
+                <option value="qwen">通义千问（兼容模式）</option>
+                <option value="openai">OpenAI</option>
+                <option value="custom">自定义</option>
+              </select>
+            </label>
+            <label class="field"><span class="field-label">Base URL</span><input id="setBaseUrl" type="text" placeholder="https://api.deepseek.com/v1" /></label>
+            <div class="field-row">
+              <label class="field"><span class="field-label">模型</span><input id="setModel" type="text" placeholder="deepseek-chat" /></label>
+              <label class="field"><span class="field-label">API Key</span><input id="setKey" type="password" placeholder="sk-..." autocomplete="off" /></label>
+            </div>
+            <label class="field"><span class="field-label">语音识别模型（可选，用于从视频转写字幕）</span>
+              <input id="setAsrModel" type="text" placeholder="如 whisper-1 / paraformer-v2" /></label>
+            <label class="checkline"><input id="setPersist" type="checkbox" checked /><span>在这台设备上记住 Key（关闭则仅本次会话有效）</span></label>
+            <div class="composer-foot" style="margin-top:14px">
+              <button class="btn primary" id="btnSaveConfig">保存配置</button>
+              <button class="btn quiet" id="btnTestAI">测试连接</button>
+            </div>
+            <p class="modal-status" id="testStatus"></p>
+          </div>
+
+          <div class="connect-right">
+            <div class="card">
+              <div class="card-head compact"><div><span class="eyebrow">EXPORT</span><h2>导出与数据管理</h2></div></div>
+              <p class="mode-hint" style="margin-top:-4px">纯静态页面，没有后端。素材与生成结果都存在浏览器里；换设备时用「导出 / 导入」迁移。</p>
+              <div class="export-grid">
+                <button class="btn quiet" id="btnExportMaterials">导出素材 Markdown</button>
+                <button class="btn quiet" id="btnDownloadAll">下载全部数据（JSON）</button>
+                <button class="btn quiet danger" id="btnClearAll">清空全部数据</button>
+              </div>
+              <div class="code-block">
+                <div class="code-head"><span>数据都在本机 · 可迁移</span></div>
+                <pre>materials[]   你录入并蒸馏过的对话素材（含语言指纹）
+customSetpieces[]  你自定义的局子
+outputs[]     最近生成的对话
+
+导出的 JSON 不含 API Key。
+把它喂给任意后端（Python / Node）即可复刻同样能力。</pre>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+  </main>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script src="video.js"></script>
+<script src="library/part-1.js"></script>
+<script src="library/part-2.js"></script>
+<script src="library/part-3.js"></script>
+<script src="library/part-4.js"></script>
+<script src="library/index.js"></script>
+<script src="seed.js"></script>
+<script src="engine.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
