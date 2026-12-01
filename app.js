@@ -222,20 +222,10 @@
         '<div class="msg-meta">' +
         (m.expertName ? '<span class="emo-tag-pill">' + esc(m.expertName) + " 视角</span>" : "") +
         '<span class="src-tag">' + src + "</span>";
-      if (m.refs && m.refs.length) {
-        var rlabel = (m.refs[0] && (m.refs[0].heading || m.refs[0].title)) || "站内知识";
-        h += '<span class="knowledge-ref" data-act="know" data-idx="' + idx + '" title="点击查看参考原文">📚 ' + esc(rlabel.length > 12 ? rlabel.slice(0, 12) + "…" : rlabel) + (m.refs.length > 1 ? " 等" + m.refs.length + "条" : "") + '</span>';
-      }
       if (withTools) {
         h += '<span class="bubble-tools">' + (VOICE_ENABLED ? '<button data-act="speak" data-idx="' + idx + '">🔊 朗读</button>' : '') + '<button data-act="copy" data-idx="' + idx + '">复制</button><button data-act="note" data-idx="' + idx + '">♡ 收藏</button></span>';
       }
       h += "</div>";
-      if (m.refs && m.refs.length) {
-        h += '<div class="knowledge-detail" data-know="' + idx + '" hidden>' +
-          m.refs.map(function (r) {
-            return '<div class="kd-item"><div class="kd-head">📚 ' + esc((r.title || "") + (r.heading ? " · " + r.heading : "")) + '</div><div class="kd-text">' + esc(r.snippet || "（暂无片段）") + "</div></div>";
-          }).join("") + "</div>";
-      }
       h += "</div></div>";
       return h;
     }

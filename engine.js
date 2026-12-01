@@ -382,11 +382,7 @@
       }
     }
 
-    /* 本地模式（离线降级）也引入一条贴切的知识视角，让回应更有根据 */
-    if (kHits.length && (!analysis || analysis.risk.level === 0) && emo !== "joy") {
-      var sn = _kSnippet(kHits[0], 56).replace(/[→>].*$/, "").replace(/\s+$/, "");
-      if (sn && sn.length >= 8) lines.push("另外，有个视角也许能帮你换个角度：" + sn + "。");
-    }
+    /* 知识只作内心参考，绝不把要点念出来——像朋友一样陪聊，而不是读教科书 */
 
     return {
       text: lines.filter(Boolean).join("\n"),
@@ -440,7 +436,7 @@
     "5. 绝不做诊断、不开药、不替代专业治疗。",
     "6. 如果对方流露出自伤或轻生念头，要温柔而认真地表达关心，鼓励 TA 联系信任的人或专业热线，不要独自承受。",
     "7. 回复控制在 60–140 字，自然分段。",
-    "只输出 JSON，不要输出任何解释。"
+    "只输出 JSON，格式为：{\"reply\":\"给用户的话\",\"question\":\"一个开放问题，没有就空字符串\"}，不要输出任何解释或 markdown 代码块。"
   ].join("\n");
 
   function buildRefNote(ref) {
@@ -630,6 +626,7 @@
 
   function buildChatMessages(history, analysis, expert) {
     var system = CHAT_SYSTEM;
+    system += "\n\n【你是温暖、有洞察的陪伴伙伴。请把参考到的知识嚼碎、化进你回应的话里，让对方感到被理解和被托住——像一位懂TA的过来人轻声说话。不要出现来源、书名、术语，也不要罗列要点或讲课。让知识成为体贴，而不是资料，更不是教科书。】";
     system += buildRefNote(global.__chatRef);
     if (global.__chatMemory && global.__chatMemory.length) {
       system += "\n\n【关于这位用户的长期记忆（供参考，帮助连贯理解，别直接念出来）】\n" + global.__chatMemory.join("\n");
@@ -743,9 +740,14 @@
     }
     var data = await res.json();
     var content = data && data.choices && data.choices[0] && data.choices[0].message
-      ? data.choices[0].message.content : "";
-    if (!content) throw new Error("接口没有返回内容");
-    return parseJsonLoose(content);
+      ? String(data.choices[0].message.content || "") : "";
+    if (!content.trim()) {
+      if (withJsonFormat) return postChat(settings, messages, false, opts);
+      throw new Error("接口没有返回内容");
+    }
+    if (!withJsonFormat) return { reply: content.trim(), text: content.trim() };
+    try { return parseJsonLoose(content); }
+    catch (e) { if (opts && opts.lenient) return { reply: content.trim(), text: content.trim() }; throw e; }
   }
 
   async function aiReply(history, analysis, expert, settings) {
@@ -757,7 +759,8 @@
     var kHits = knowledgeHits(lastUser, analysis);
     var raw = await postChat(settings, buildChatMessages(history, analysis, expert), true, {
       temperature: 0.75,
-      maxTokens: 600
+      maxTokens: 600,
+      lenient: true
     });
     var reply = String(raw.reply || raw.text || "").trim();
     var question = String(raw.question || "").trim();
