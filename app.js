@@ -405,10 +405,10 @@
     if (!text) return;
     window.__chatRef = buildRefPayload();
     window.__chatMemory = state.settings.memoryOn ? (state.memory || []).map(function (m) { return "- " + m.text; }) : [];
+    var session = getOrCreateSession();
     window.__chatSummary = session.summary || "";
     window.__chatRecent = state.settings.keepRecent || 12;
 
-    var session = getOrCreateSession();
     var expert = currentExpert();
     var analysis = Engine.analyzeEmotion(text);
 
