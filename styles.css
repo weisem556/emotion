@@ -726,3 +726,58 @@ details.expert-group .expert-grid { padding: 4px 0 14px; }
 .ai-nudge[hidden] { display: none; }
 .ai-nudge-txt { font-size: 13px; line-height: 1.5; color: #ffd9c9; }
 .ai-nudge .btn { flex: none; }
+
+/* mobile-adapt */
+#chatStream, .chat-main { scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.18) transparent; }
+#chatStream::-webkit-scrollbar { width: 8px; }
+#chatStream::-webkit-scrollbar-thumb { background: rgba(255,255,255,.16); border-radius: 4px; }
+@media (max-width: 640px) {
+  .chat-main { padding-left: 14px !important; padding-right: 14px !important; }
+  .bubble { font-size: 15px; line-height: 1.65; }
+  #chatInput, .composer textarea, .input-bar textarea, textarea { font-size: 16px !important; }
+  .ai-nudge { margin: 8px 12px 0; flex-direction: column; align-items: flex-start; gap: 8px; }
+  .mood-indicator { right: 12px; bottom: 84px; }
+  .msg { max-width: 92% !important; }
+}
+
+/* mobile-fix-2 */
+html, body { overflow-x: hidden; }
+@media (max-width: 760px) {
+  .mascot-fab { right: 10px !important; bottom: 104px !important; width: 56px !important; height: 56px !important; }
+  .rail { width: 64px !important; min-width: 64px !important; }
+  .rail .nav-label, .rail .brand-name, .rail .brand-sub { display: none !important; }
+  .rail .nav-item { justify-content: center; padding-left: 0; padding-right: 0; }
+  .ai-nudge { font-size: 12px; }
+}
+
+/* mascot-act：拟人肢体动作 + 举臂撑伞 */
+.m-rain-prop, .m-tear, .m-heart, .m-sweat { pointer-events: none; }
+.duck .m-head, .duck .m-wing, .duck .m-tear-1, .duck .m-tear-2, .duck .m-heart, .duck .m-sweat { transform-box: fill-box; transform-origin: center; }
+.duck[data-weather="rain"] .m-rain-prop { display: inline !important; }
+.mw-umbrella { display: none !important; }
+.duck[data-mood="sad"] .m-head { animation: headDrop 2.6s ease-in-out infinite; }
+.duck[data-mood="sad"] .m-tear { display: inline !important; }
+.duck[data-mood="sad"] .m-tear-1 { animation: tearFall 2.2s ease-in infinite; }
+.duck[data-mood="sad"] .m-tear-2 { animation: tearFall 2.2s ease-in .9s infinite; }
+.duck[data-mood="sad"] .m-eyes-concern { display: block; }
+.duck[data-mood="happy"] { animation: happyBounce 1s ease-in-out infinite; }
+.duck[data-mood="happy"] .m-heart { display: inline !important; animation: heartFloat 1.4s ease-in-out infinite; }
+.duck[data-mood="anxious"] { animation: tremble .14s ease-in-out infinite; }
+.duck[data-mood="anxious"] .m-sweat { display: inline !important; animation: sweatDrop 2s ease-in infinite; }
+.duck[data-mood="anxious"] .m-eyes-concern { display: block; }
+.duck[data-mood="angry"] { animation: angryShake .38s ease-in-out infinite; }
+.duck[data-mood="angry"] .m-eyes-concern { display: block; }
+.duck[data-mood="shy"] .m-wing { animation: coverArm .7s ease forwards; }
+@keyframes headDrop { 0%,100% { transform: translateY(3px) rotate(-4deg); } 50% { transform: translateY(6px) rotate(-8deg); } }
+@keyframes tearFall { 0% { transform: translateY(0); opacity: 0; } 20% { opacity: 1; } 100% { transform: translateY(15px); opacity: 0; } }
+@keyframes happyBounce { 0%,100% { transform: translateY(0); } 40% { transform: translateY(-9px); } 66% { transform: translateY(-2px); } }
+@keyframes heartFloat { 0%,100% { transform: translateY(0) scale(1); opacity: .9; } 50% { transform: translateY(-6px) scale(1.15); opacity: 1; } }
+@keyframes tremble { 0%,100% { transform: translateX(0); } 50% { transform: translateX(1.6px); } }
+@keyframes sweatDrop { 0% { transform: translateY(0); opacity: 0; } 30% { opacity: 1; } 100% { transform: translateY(11px); opacity: 0; } }
+@keyframes angryShake { 0%,100% { transform: translateX(0) rotate(0); } 25% { transform: translateX(-2px) rotate(-1deg); } 75% { transform: translateX(2px) rotate(1deg); } }
+@keyframes coverArm { from { transform: translateY(0); } to { transform: translateY(-4px) rotate(-4deg); } }
+
+/* care-banner 免责边界（对话页显著） */
+.care-banner { position: relative; z-index: 6; margin: 8px 16px 0; padding: 8px 14px; border-radius: 10px; font-size: 12px; line-height: 1.55; color: #e8c9b0; background: rgba(255,159,118,.08); border: 1px solid rgba(255,159,118,.25); }
+.care-banner b { color: #ffb98f; }
+.care-banner a { color: #ffb38a; text-decoration: underline; }

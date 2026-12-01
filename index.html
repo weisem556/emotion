@@ -62,9 +62,10 @@
       <div class="rail-mini">
         <button class="linkbtn" id="btnExport">导出数据</button>
         <button class="linkbtn" id="btnImport">导入</button>
+        <button class="linkbtn" id="btnClearAll" style="color:#e8896b">清空</button>
         <input type="file" id="fileImport" accept="application/json,.json" hidden />
       </div>
-      <p class="rail-hint" id="railHint">本地共情模式 · 无需 Key</p>
+      <p class="rail-hint" id="railHint">简易模式 · 非专业诊断，不替代治疗</p>
     </div>
   </aside>
 
@@ -106,6 +107,7 @@
                 <button class="iconbtn" id="btnOpenDrawer" title="情绪与参照" aria-label="情绪与参照">☰</button>
               </div>
             </div>
+            <div class="care-banner">本产品为情感陪伴工具，<b>非专业诊断、不替代治疗</b>。如你正处于危机，请拨打心理援助热线 <a href="tel:12356">12356</a>（24 小时），紧急情况拨 <a href="tel:120">120</a> / <a href="tel:110">110</a>。</div>
 
             <div class="chat-stream" id="chatStream">
               <div class="chat-empty" id="chatEmpty">
@@ -123,13 +125,13 @@
 
             <div class="composer-wrap">
               <div class="composer" id="composer">
-                <textarea id="chatInput" rows="1" placeholder="此刻的你，想说点什么…（Enter 发送，Shift+Enter 换行）"></textarea>
+                <textarea id="chatInput" rows="1" placeholder="说说此刻的心情…"></textarea>
                 <div class="composer-actions">
                   <button class="iconbtn-mic" id="btnMic" title="语音输入" aria-label="语音输入"><span class="mic-dot"></span></button>
                   <button class="btn primary" id="btnSend"><span class="btn-label">发送</span><span class="spinner" aria-hidden="true"></span></button>
                 </div>
               </div>
-              <p class="mode-hint" id="chatHint">本地共情模式：完全离线，不联网也能安心说。</p>
+              <p class="mode-hint" id="chatHint">简易模式（离线）· 非专业诊断、不替代治疗。</p>
             </div>
           </div>
 
@@ -343,6 +345,7 @@
       <label class="field"><span class="field-label">模型</span><input id="setModel" type="text" placeholder="deepseek-chat" /></label>
       <label class="field"><span class="field-label">API Key</span><input id="setKey" type="password" placeholder="sk-..." autocomplete="off" /></label>
     </div>
+    <p class="mode-hint" style="margin:6px 0 2px">🔒 Key 只存在你这台设备的浏览器里、不会上传；如果公开给他人使用，建议用「后端代理」模式（运行 server.js），前端无需填 Key。</p>
     <label class="checkline"><input id="setPersist" type="checkbox" checked /><span>在这台设备上记住 Key（关闭则仅本次会话有效）</span></label>
     <div class="mem-config">
       <span class="eyebrow">MEMORY / 记忆与长对话</span>

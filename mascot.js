@@ -102,6 +102,16 @@
       '<g class="m-eyes m-eyes-happy" fill="none" stroke="#2a2230" stroke-width="4" stroke-linecap="round"><path d="M84 81 q7 -8 14 0"/><path d="M122 81 q7 -8 14 0"/></g>',
       '<g class="m-eyes m-eyes-concern" fill="none" stroke="#2a2230" stroke-width="4" stroke-linecap="round"><path d="M84 74 q7 6 14 0"/><path d="M122 74 q7 6 14 0"/></g>',
       '<g class="m-zzz" fill="#b9a7ff" font-family="monospace" font-size="14"><text x="150" y="52">z</text><text x="162" y="40" font-size="11">z</text></g>',
+      '<g class="m-rain-prop" style="display:none">',
+      '<path d="M150 128 C170 110 177 86 174 58" stroke="#fbf9f6" stroke-width="11" fill="none" stroke-linecap="round"/>',
+      '<circle cx="174" cy="56" r="8" fill="#fbf9f6"/>',
+      '<path d="M174 56 L174 38" stroke="#c9a06a" stroke-width="4" stroke-linecap="round"/>',
+      '<path d="M130 42 Q174 2 218 42 Q174 28 130 42 Z" fill="#ff6b6b"/>',
+      '<path d="M130 42 Q174 30 218 42" stroke="#ffd0d0" stroke-width="2" fill="none" opacity="0.6"/>',
+      '</g>',
+      '<g class="m-tear" style="display:none"><path class="m-tear-1" d="M86 90 q3 7 0 10 q-3 -3 0 -10 Z" fill="#7fc6ff"/><path class="m-tear-2" d="M134 90 q3 7 0 10 q-3 -3 0 -10 Z" fill="#7fc6ff"/></g>',
+      '<g class="m-heart" style="display:none"><path d="M110 16 q-6 -11 -15 -6 q-8 5 0 15 q6 6 15 12 q9 -6 15 -12 q8 -10 0 -15 q-9 -5 -15 6 Z" fill="#ff6b8a"/></g>',
+      '<g class="m-sweat" style="display:none"><path d="M158 60 q3 7 0 10 q-3 -3 0 -10 Z" fill="#7fc6ff"/></g>',
       '</svg>'
     ].join("");
   }
@@ -376,8 +386,11 @@
 
   function moodFromTag(t) {
     if (!t) return null;
-    if (/悲伤|焦虑|羞耻|孤独|疲惫|恐惧|愤怒/.test(t)) return "concern";
-    if (/喜悦|希望/.test(t)) return "happy";
+    if (/愤怒|生气|恼火/.test(t)) return "angry";
+    if (/焦虑|恐惧|紧张|担心|不安|烦躁/.test(t)) return "anxious";
+    if (/羞耻|自卑|内疚/.test(t)) return "shy";
+    if (/悲伤|难过|孤独|疲惫|失落|委屈|低落/.test(t)) return "sad";
+    if (/喜悦|希望|开心|高兴/.test(t)) return "happy";
     return "idle";
   }
 

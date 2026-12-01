@@ -204,9 +204,9 @@
     var pill = $("#aiStatus");
     pill.classList.toggle("on", on);
     pill.innerHTML = "<i></i>" + (on ? "AI 陪伴 · " + esc(state.settings.model) : "本地共情");
-    $("#railHint").textContent = on ? "AI 模式 · 失败自动回退本地" : "本地共情模式 · 无需 Key";
+    $("#railHint").textContent = on ? "AI 模式 · 失败自动回退本地" : "简易模式 · 非专业诊断，不替代治疗";
     var hint = $("#chatHint");
-    if (hint) hint.textContent = on ? "AI 陪伴模式：更自然、追问更贴合；调用失败会自动回退本地。" : "本地共情模式：完全离线，不联网也能安心说。";
+    if (hint) hint.textContent = on ? "AI 陪伴模式：更自然、追问更贴合；调用失败会自动回退本地。" : "简易模式（离线）· 本产品非专业诊断、不替代治疗；接入 AI 会更懂你。";
   }
 
   /* ============================================================
@@ -281,10 +281,59 @@
     for (var j = 0; j < vals.length; j++) { var w = Math.pow(0.65, j); sum += vals[j].valence * w; wsum += w; }
     return Math.max(0, Math.min(100, 50 + (sum / wsum) * 50));
   }
+  function shareMoodCard() {
+    var s2 = currentSession();
+    var val = computeMoodValue(s2);
+    var mode = val < 45 ? "rain" : (val < 65 ? "sun" : "rainbow");
+    var W = 840, H = 1040;
+    var cv = document.createElement("canvas"); cv.width = W; cv.height = H;
+    var g = cv.getContext("2d");
+    var bg = g.createLinearGradient(0, 0, 0, H);
+    if (mode === "rain") { bg.addColorStop(0, "#1b2438"); bg.addColorStop(1, "#0d121c"); }
+    else if (mode === "sun") { bg.addColorStop(0, "#3a3320"); bg.addColorStop(1, "#14110c"); }
+    else { bg.addColorStop(0, "#233240"); bg.addColorStop(1, "#0f1720"); }
+    g.fillStyle = bg; g.fillRect(0, 0, W, H);
+    if (mode === "rain") {
+      g.strokeStyle = "rgba(160,195,255,0.5)"; g.lineWidth = 2;
+      for (var i = 0; i < 90; i++) { var x = Math.random() * W, y = Math.random() * H * 0.8; g.beginPath(); g.moveTo(x, y); g.lineTo(x - 6, y + 24); g.stroke(); }
+    } else {
+      g.fillStyle = "rgba(255,211,107,0.16)"; g.beginPath(); g.arc(W * 0.74, H * 0.2, 110, 0, Math.PI * 2); g.fill();
+      g.fillStyle = "#ffd36b"; g.beginPath(); g.arc(W * 0.74, H * 0.2, 62, 0, Math.PI * 2); g.fill();
+    }
+    if (mode === "rainbow") {
+      var cols = ["#ff6b6b", "#ffb84d", "#ffe066", "#6bd47a", "#5aa9e6", "#9a8ff5"];
+      cols.forEach(function (c, j) { g.strokeStyle = c; g.lineWidth = 15; g.beginPath(); g.arc(W / 2, H * 0.74, 150 - j * 14, Math.PI, 2 * Math.PI); g.stroke(); });
+    }
+    g.textAlign = "center";
+    g.fillStyle = "#f3ecef"; g.font = "600 36px 'Segoe UI','Microsoft YaHei',sans-serif";
+    g.fillText("听屿 TinV · 小屿", W / 2, 96);
+    var line = mode === "rain" ? "今天，我和小屿一起淋了会儿雨" : (mode === "sun" ? "有阳光，也有小屿在" : "雨过天晴，见到了彩虹");
+    g.fillStyle = "#ffffff"; g.font = "700 46px 'Segoe UI','Microsoft YaHei',sans-serif";
+    g.fillText(line, W / 2, H * 0.46);
+    g.fillStyle = "#c3b8c0"; g.font = "400 25px 'Segoe UI','Microsoft YaHei',sans-serif";
+    g.fillText("陪伴不是把情绪变好，而是有人陪你待着", W / 2, H * 0.52);
+    g.fillStyle = "#8a8a93"; g.font = "22px 'Segoe UI','Microsoft YaHei',sans-serif";
+    var d = new Date();
+    g.fillText(d.getFullYear() + "-" + (d.getMonth() + 1) + "-" + d.getDate() + " · 听屿给的小小纪念", W / 2, H - 72);
+    try {
+      var a = document.createElement("a");
+      a.download = "听屿-心情明信片.png";
+      a.href = cv.toDataURL("image/png");
+      a.click();
+      toast("心情明信片已生成，可在下载里保存/分享");
+    } catch (e) { toast("生成失败：" + (e && e.message || e), "err"); }
+  }
+
   function updateWeather() {
     var layer = document.getElementById("weatherLayer");
     var mi = document.getElementById("moodIndicator");
     if (!layer) return;
+    if (typeof riskState !== "undefined" && riskState) {
+      layer.className = "weather-layer wx-idle"; layer.innerHTML = "";
+      if (mi) mi.hidden = true;
+      if (window.Mascot && window.Mascot.setWeather) window.Mascot.setWeather("normal");
+      return;
+    }
     var s = currentSession();
     var hasData = !!(s && s.messages && s.messages.some(function (m) { return m.role === "user" && m.analysis; }));
     var val = computeMoodValue(s);
@@ -307,7 +356,7 @@
     } else {
       layer.innerHTML = '<div class="wx-sun"></div><div class="wx-cloud c1"></div><div class="wx-cloud c2"></div>' + (mode === "rainbow" ? '<div class="wx-rainbow"></div>' : "");
     }
-    if (mi) { mi.hidden = false; var t = mi.querySelector(".mi-text"); if (t) t.textContent = "情绪值 " + Math.round(val); mi.setAttribute("data-mode", mode); }
+    if (mi) { mi.hidden = false; var t = mi.querySelector(".mi-text"); var _lb = mode === "rain" ? "陪你待一会儿" : (mode === "sun" ? "有阳光，也在" : "慢慢亮起来了"); if (t) t.textContent = _lb; mi.setAttribute("data-mode", mode); mi.title = "天气只是陪着你，不是给你的心情打分；不用为了变晴而假装好起来。"; }
     window.__pendWeather = mode;
     if (window.Mascot && window.Mascot.setWeather) window.Mascot.setWeather(mode);
   }
@@ -445,8 +494,8 @@
     if (!text) return;
     window.__chatRef = buildRefPayload();
     window.__chatMemory = state.settings.memoryOn ? (state.memory || []).map(function (m) { return "- " + m.text; }) : [];
-    var session = getOrCreateSession();
-    window.__chatSummary = session.summary || "";
+    var session = getOrCreateSession(); if (!session) session = newSession();
+    window.__chatSummary = (session && session.summary) || "";
     window.__chatRecent = state.settings.keepRecent || 12;
 
     var expert = currentExpert();
@@ -471,15 +520,17 @@
       return;
     }
 
+    if (riskState) { handleRiskTurn(text); return; }
     var risk = analysis.risk.level;
 
     if (risk >= 2) {
-      var care = "我听到你现在真的很痛苦，谢谢你愿意告诉我。你不需要一个人扛着这些。";
-      session.messages.push({ role: "assistant", text: care + "\n如果你愿意，先看看我给你的一些支持渠道，好吗？", source: "local", expertName: "" });
+      riskState = "check";
+      var ask = "我听到你现在真的很痛苦，谢谢你愿意说出来。我想认真地陪你确认一件事：这段时间，你心里有没有过伤害自己、或者不想活了的念头？";
+      session.messages.push({ role: "assistant", text: ask, at: Date.now(), source: "local", expertName: "", hints: [{ label: "有，我很难受", act: "riskYes" }, { label: "没有，只是很累", act: "riskNo" }] });
       session.updatedAt = Date.now();
-      save(); renderChat();
-      showCrisis();
-      TTS.speak(care, voiceOpts());
+      save(); renderChat(); renderEmotion();
+      var _wl = document.getElementById("weatherLayer"); if (_wl) { _wl.className = "weather-layer wx-idle"; _wl.innerHTML = ""; } var _mi = document.getElementById("moodIndicator"); if (_mi) _mi.hidden = true;
+      TTS.speak(ask, voiceOpts());
       return;
     }
 
@@ -502,18 +553,28 @@
       if (risk === 1) toast("如果你正处在很沉的时刻，别独自扛：心理援助热线 12356");
     }
 
-    if (aiReady()) {
+    if (!backendMode() && aiReady()) {
       Engine.aiReply(session.messages.slice(0, -0), analysis, expert, state.settings).then(function (reply) {
         finish(reply);
       }).catch(function (err) {
         removeTyping();
-        var local = Engine.buildLocalReply(text, analysis, expert, { tone: state.chatRef.tone });
+        var local = Engine.buildLocalReply(text, analysis, expert, { tone: state.chatRef.tone, prevUser: prevUserText(session) });
         toast("AI 调用失败，已回退本地共情：" + (err && err.message ? err.message : ""), "err");
         finish(local);
       });
+    } else if (backendMode()) {
+      var _msgs = Engine.buildChatMessages(session.messages.slice(0, -0), analysis, expert);
+      fetch(apiBase() + "/api/chat", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ messages: _msgs }) }).then(function (r) { return r.json(); }).then(function (j) {
+        if (j && j.ok && j.text) { finish({ text: j.text, source: "ai", expertName: expert ? expert.name : "", hints: autoHints(analysis) }); }
+        else { throw new Error((j && j.error) || "后端未返回"); }
+      }).catch(function (err) {
+        removeTyping();
+        toast("后端 AI 失败，回退本地：" + (err && err.message ? err.message : ""), "err");
+        finish(Engine.buildLocalReply(text, analysis, expert, { tone: state.chatRef.tone, prevUser: prevUserText(session) }));
+      });
     } else {
       setTimeout(function () {
-        finish(Engine.buildLocalReply(text, analysis, expert, { tone: state.chatRef.tone }));
+        finish(Engine.buildLocalReply(text, analysis, expert, { tone: state.chatRef.tone, prevUser: prevUserText(session) }));
       }, 420);
     }
   }
@@ -998,6 +1059,34 @@
     }).finally(function () { $("#btnTestAI").disabled = false; });
   }
 
+  var riskState = null; /* 危机安全流程：null / check / help */
+  function handleRiskTurn(text) {
+    var s2 = currentSession(); if (!s2) return;
+    var t = String(text || "");
+    var deny = /没有|不会|没想过|不想死|不至于|从没|从未|只是很累|就是累/.test(t);
+    var yes = !deny && /是|有|嗯|对|想过|想死|不想活|撑不住|有过|有时候|会/.test(t);
+    var reply = "", hints = [];
+    if (riskState === "check") {
+      if (yes) {
+        riskState = "help";
+        reply = "谢谢你愿意告诉我这些，这需要很大的勇气。你现在不是一个人——此刻你身边，有没有可以马上联系、能陪着你的人？如果愿意，我先把紧急求助的方式整理给你，请你现在就联系，好吗？";
+        hints = [{ label: "帮我联系/求助", act: "crisis" }, { label: "我身边有人", act: "riskSafe" }];
+        showCrisis();
+      } else {
+        riskState = null;
+        reply = "谢谢你告诉我。就算现在没有那样的念头，你这样一直撑着也真的很不容易。如果哪天那种感觉又冒出来，请一定找人陪你，或拨打 12356。我会在这儿陪着你。";
+      }
+    } else {
+      riskState = null;
+      reply = "好。请你现在就做一件事：给身边一个信任的人打个电话，说「我现在很不好，需要你陪着我」；或者直接拨打 12356（24 小时）。如果此刻有立即的危险，请马上拨 120 或 110。你不是一个人，我会一直在这儿。";
+      hints = [{ label: "我知道了", act: "focus" }];
+      showCrisis();
+    }
+    s2.messages.push({ role: "assistant", text: reply, at: Date.now(), source: "local", expertName: "", hints: hints });
+    s2.updatedAt = Date.now();
+    var _wl2 = document.getElementById("weatherLayer"); if (_wl2) { _wl2.className = "weather-layer wx-idle"; _wl2.innerHTML = ""; } var _mi2 = document.getElementById("moodIndicator"); if (_mi2) _mi2.hidden = true;
+    save(); renderChat(); renderEmotion();
+  }
   function showCrisis() { $("#crisisModal").hidden = false; }
 
   /* ============================================================
@@ -1199,7 +1288,10 @@
     $("#btnCrisisContinue").addEventListener("click", function () { $("#crisisModal").hidden = true; $("#chatInput").focus(); });
 
     $("#btnExport").addEventListener("click", exportData);
+    var _mi = document.getElementById("moodIndicator");
+    if (_mi && !_mi._shareBound) { _mi._shareBound = 1; _mi.style.cursor = "pointer"; _mi.title = "点我保存这张心情明信片"; _mi.addEventListener("click", shareMoodCard); }
     $("#btnImport").addEventListener("click", function () { $("#fileImport").click(); });
+    var _clr = $("#btnClearAll"); if (_clr) _clr.addEventListener("click", function () { if (!confirm("将清空本机所有对话、设置与知识，且不可恢复。确定吗？")) return; try { localStorage.clear(); } catch (e) {} location.reload(); });
     $("#fileImport").addEventListener("change", function () { if (this.files && this.files[0]) { importData(this.files[0]); this.value = ""; } });
 
     document.addEventListener("keydown", function (e) {
@@ -1315,10 +1407,13 @@
   }
 
   /* ===== 对话即入口：功能调度 + 情境提示 ===== */
+  function apiBase() { return window.__API_BASE || ""; }
+  function backendMode() { try { return /^(localhost|127\.0\.0\.1)$/.test(location.hostname) || !!window.__API_BASE || new URLSearchParams(location.search).get("dev") === "1"; } catch (e) { return false; } }
+  function prevUserText(s2) { if (!s2 || !s2.messages) return ""; var c = 0; for (var i = s2.messages.length - 1; i >= 0; i--) { if (s2.messages[i].role === "user") { c++; if (c === 2) return s2.messages[i].text || ""; } } return ""; }
   function updateAiNudge() {
     var n = document.getElementById("aiNudge");
     if (!n) return;
-    try { n.hidden = aiReady(); } catch (e) { n.hidden = false; }
+    try { n.hidden = aiReady() || backendMode(); } catch (e) { n.hidden = false; }
     if (!n._bound) {
       n._bound = 1;
       var b = document.getElementById("aiNudgeBtn");
@@ -1387,6 +1482,7 @@
     var s2 = getOrCreateSession();
     s2.messages.push({ role: "assistant", text: text, at: Date.now(), source: "local", expertName: "", hints: hints || [] });
     s2.updatedAt = Date.now();
+    var _wl2 = document.getElementById("weatherLayer"); if (_wl2) { _wl2.className = "weather-layer wx-idle"; _wl2.innerHTML = ""; } var _mi2 = document.getElementById("moodIndicator"); if (_mi2) _mi2.hidden = true;
     save(); renderChat(); renderEmotion();
   }
   function toneLabel(k) { var t = TONES.filter(function (x) { return x.key === k; })[0]; return t ? t.label : k; }
@@ -1439,6 +1535,10 @@
     if (act === "view") switchView(arg);
     else if (act === "expert") { useExpert(arg); toast("已切换到该视角陪你"); }
     else if (act === "findExpert") { findOnline(); }
+    else if (act === "riskYes") { handleRiskTurn("是"); }
+    else if (act === "riskNo") { handleRiskTurn("没有"); }
+    else if (act === "riskSafe") { handleRiskTurn("我身边有人"); }
+    else if (act === "crisis") { showCrisis(); }
     else if (act === "tone") setTone(arg);
     else if (act === "summarize") runSummarize();
     else if (act === "note") { var tx = lastAssistantText(); if (tx) { addNote(tx, { source: "对话收藏", kind: "note" }); toast("已收进小话本"); } }

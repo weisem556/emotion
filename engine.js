@@ -38,11 +38,11 @@
   var LEX = {
     anxiety: {
       label: "焦虑", valence: -0.6, arousal: 0.82,
-      words: ["焦虑", "紧张", "担心", "不安", "慌", "压力大", "压力", "怕", "睡不着", "心慌", "忐忑", "焦躁", "烦躁", "不安稳", "惴惴", "揪心", "内耗", "胡思乱想", "失眠"]
+      words: ["焦虑", "紧张", "担心", "不安", "慌", "压力大", "压力", "怕", "睡不着", "心慌", "忐忑", "焦躁", "烦躁", "不安稳", "惴惴", "揪心", "内耗", "胡思乱想", "失眠", "睡不好", "睡不安稳", "脑子停不下来", "停不下来", "烦", "好烦", "心烦", "心烦意乱", "静不下来", "坐立不安", "焦灼", "紧张不安"]
     },
     sadness: {
       label: "悲伤", valence: -0.82, arousal: 0.3,
-      words: ["难过", "伤心", "想哭", "哭", "失落", "委屈", "沮丧", "低落", "心痛", "绝望", "无助", "难受", "心里堵", "丧", "emo", "崩溃", "心碎", "失望", "压抑", "憋屈", "不开心", "高兴不起来", "没意思", "提不起劲"]
+      words: ["难过", "伤心", "想哭", "哭", "失落", "委屈", "沮丧", "低落", "心痛", "绝望", "无助", "难受", "心里堵", "丧", "emo", "崩溃", "心碎", "失望", "压抑", "憋屈", "不开心", "高兴不起来", "没意思", "提不起劲", "郁闷", "闷闷不乐", "心里难受", "想逃避"]
     },
     anger: {
       label: "愤怒", valence: -0.6, arousal: 0.86,
@@ -62,7 +62,7 @@
     },
     fatigue: {
       label: "疲惫", valence: -0.4, arousal: 0.2,
-      words: ["累", "疲惫", "没力气", "撑不住", "倦", "耗竭", "心累", "不想动", "麻木", "空了", "精疲力尽", "扛不住", "好累", "累垮"]
+      words: ["累", "疲惫", "没力气", "撑不住", "倦", "耗竭", "心累", "不想动", "麻木", "空了", "精疲力尽", "扛不住", "好累", "累垮", "累坏了", "疲惫不堪", "身心俱疲", "没劲", "没精神", "提不起精神", "想躺平"]
     },
     joy: {
       label: "喜悦", valence: 0.82, arousal: 0.7,
@@ -295,57 +295,80 @@
     return arr[i];
   }
 
+  var STORY = {
+    anxiety: "暴风雨里的小船，越死死抓住船沿反而越累——有时先让风停一停，比拼命划更有用。",
+    sadness: "冬天的湖面看着结了冰、静了，其实底下的水一直在流——难过下面，也许还压着一些没说出口的东西。",
+    anger: "有人说，愤怒常常是受伤的另一种样子——那团火气底下，往往藏着一块没被看见的委屈。",
+    fear: "走夜路的时候，一点儿小声音都显得特别大——不是你胆小，是你太想保护好自己了。",
+    shame: "见过小孩子摔了跤，第一反应是先抬头看大人的脸色——你可能也习惯了先怪自己，才觉得安全。",
+    loneliness: "坐满人的房间却没人说话，那种孤独并不是身边没人，而是没被真正看见呀。",
+    fatigue: "一根绷太久了的弦，再拉就要断——不是它不结实，是绷得太久了。",
+    joy: "雨后天刚放晴那会儿，光是暖的、不刺眼，这样的时刻值得你慢慢晒一会儿。",
+    hope: "种子埋在土里，表面看不出动静，其实它一直在悄悄往下扎根呢。",
+    calm: "一杯搅浑的水，静静放着，杂质慢慢沉下去，才看得清。",
+    neutral: "人有时候也像天气，阴晴都在变，可云总会散的。"
+  };
+
   function buildLocalReply(text, analysis, expert, opts) {
     var tone = (opts && opts.tone) || "warm";
     var emo = (analysis && analysis.emotion) || "neutral";
     var intensity = (analysis && analysis.intensity) || 0;
     var seed = (analysis && analysis.wordCount) || 0;
     var kHits = knowledgeHits(text, analysis);
+    var safe = !analysis || !analysis.risk || analysis.risk.level === 0;
 
     var lines = [];
     var empathy = pick(EMPATHY[emo] || EMPATHY.neutral, seed);
     if (analysis && analysis.risk && analysis.risk.level >= 1) {
       empathy = "我听到你现在很难受，也很感谢你愿意说出来。";
     }
-    lines.push(empathy);
+    lines.push((opts && opts.prevUser ? "接着我们刚聊的——" : "") + empathy);
 
-    /* 理性清晰风格：少铺垫，直接进追问 */
     var reflect = tone === "calm" ? "" : pick(REFLECT[emo] || REFLECT.neutral, seed + 1);
     if (reflect) lines.push(reflect);
 
-    /* 专家视角：让「用谁的陪伴」真正体现在回复里（本地模式也能感知） */
-    if (expert && (expert.oneLine || expert.stance) && (!analysis || !analysis.risk || analysis.risk.level === 0)) {
+    /* 视角：化用专家观点，但不直接点名（避免生硬） */
+    if (safe && expert && (expert.oneLine || expert.stance)) {
       var _view = String(expert.oneLine || expert.stance || "").trim();
-      if (_view.length > 42) _view = _view.slice(0, 42) + "…";
-      if (_view) lines.push("要是借用「" + expert.name + "」的眼光看——" + _view);
+      if (_view.length > 46) _view = _view.slice(0, 46) + "…";
+      if (_view) lines.push("换个角度看——" + _view);
     }
 
-    /* 追问：必要时提问引导深度 */
+    /* 有切入点的比喻/小故事，让回应有温度、有画面 */
+    if (safe) {
+      var story = STORY[emo] || STORY.neutral;
+      if (story) lines.push("这让我想到，" + story);
+    }
+
+    /* 化用一条学到的知识（仅当确与用户所说相关才揉碎，避免跑题） */
+    if (safe && kHits && kHits.length) {
+      var _ks = _kSnippet(kHits[0], 46).replace(/^[-\s*>·]+/, "").split(/[。！？]/)[0];
+      var _qs = _kNorm(text), _ksn = _kNorm(_ks), _common = 0;
+      for (var _i = 0; _i < _qs.length - 1; _i++) { if (_ksn.indexOf(_qs.substr(_i, 2)) >= 0) _common++; }
+      if (_ks && _ks.replace(/\s/g, "").length >= 6 && _common >= 2) lines.push("其实也有个说法——" + _ks + "。");
+    }
+
+    /* 具体建议（多给一点，显得被重视） */
+    var suggest = "";
+    if (safe && emo !== "joy" && emo !== "hope") {
+      if (tone === "action" || intensity >= 28) {
+        suggest = SUGGEST[emo] || "可以的话，先做一件很小的事：把此刻最难受的那一点写下来，哪怕只一句话，也会轻一点。";
+        if (suggest) lines.push(suggest);
+      }
+    }
+
+    /* 追问（收尾，轻轻一引） */
     var question = "";
     var questionFrom = "guide";
     if (intensity >= 25 || (analysis && analysis.isShort) || emo === "neutral") {
-      if (expert && Array.isArray(expert.askStyle) && expert.askStyle.length && (!analysis || analysis.risk.level === 0)) {
+      if (safe && expert && Array.isArray(expert.askStyle) && expert.askStyle.length) {
         question = pick(expert.askStyle, seed + 2);
         questionFrom = "expert";
-      } else if (analysis && analysis.risk.level === 0) {
+      } else if (safe) {
         question = pick(GUIDE_Q[emo] || GUIDE_Q.neutral, seed + 2);
       }
     }
     if (question) lines.push(question);
-
-    /* 轻量建议：行动导向时必给一个最小步骤；理性清晰时省略；其余按强度 */
-    var suggest = "";
-    if (analysis && analysis.risk.level === 0 && emo !== "joy" && emo !== "hope") {
-      if (tone === "action") {
-        suggest = SUGGEST[emo] || "先做一件很小的事：把此刻最难受的那一点写下来，哪怕只有一句。";
-        if (suggest) lines.push(suggest);
-      } else if (tone !== "calm" && intensity >= 45) {
-        suggest = SUGGEST[emo] || "";
-        if (suggest) lines.push(suggest);
-      }
-    }
-
-    /* 知识只作内心参考，绝不把要点念出来——像朋友一样陪聊，而不是读教科书 */
 
     return {
       text: lines.filter(Boolean).join("\n"),
@@ -615,6 +638,7 @@
     if (expert) {
       system += "\n\n【现在请完全代入「" + (expert.name || "这位") + "」的思维方式、关注点和提问风格来回应（借其视角，不要冒充本人、不要假装是TA本人在说话）。TA 最关注的是：" + (((expert.bestFor || expert.tags || []).slice(0, 3).join("、")) || "理解与陪伴") + "。请让回复明显带着「" + (expert.name || "TA") + "」看问题的味道。以下是可借用的视角资料：】\n" + expertToText(expert);
     }
+    system += "\n\n【回复要充实、温暖、有分量，让人觉得被重视：可以自然地用一个小比喻或生活中的例子作切入点（不要生硬引用名人或直接念专家全名）；给出具体可行的一两个小建议；自然化用你学到的知识（不要点来源、不要罗列成条目）；语气像贴近的朋友，适当带「呀、呢、啊、真的」这类情感语气词；篇幅大约 90–200 字，分 2–3 段，别一两句就结束。】";
     var lastUser = "";
     for (var hi = (history || []).length - 1; hi >= 0; hi--) {
       var hm = history[hi];
@@ -729,6 +753,7 @@
   }
 
   async function aiReply(history, analysis, expert, settings) {
+    system += "\n\n【回复要充实、温暖、有分量，让人觉得被重视：可以自然地用一个小比喻或生活中的例子作切入点（不要生硬引用名人或直接念专家全名）；给出具体可行的一两个小建议；自然化用你学到的知识（不要点来源、不要罗列成条目）；语气像贴近的朋友，适当带「呀、呢、啊、真的」这类情感语气词；篇幅大约 90–200 字，分 2–3 段，别一两句就结束。】";
     var lastUser = "";
     for (var hi = (history || []).length - 1; hi >= 0; hi--) {
       var hm = history[hi];
@@ -882,6 +907,7 @@
     LEX: LEX,
     analyzeEmotion: analyzeEmotion,
     buildLocalReply: buildLocalReply,
+    buildChatMessages: buildChatMessages,
     emotionTag: emotionTag,
     expertToText: expertToText,
     aiReply: aiReply,
