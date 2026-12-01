@@ -226,6 +226,9 @@
         h += '<span class="bubble-tools">' + (VOICE_ENABLED ? '<button data-act="speak" data-idx="' + idx + '">🔊 朗读</button>' : '') + '<button data-act="copy" data-idx="' + idx + '">复制</button><button data-act="note" data-idx="' + idx + '">♡ 收藏</button></span>';
       }
       h += "</div>";
+      if (m.hints && m.hints.length) {
+        h += '<div class="hint-row">' + m.hints.map(function (x) { return '<button class="hint-chip" data-act="' + esc(x.act || "") + '" data-arg="' + esc(x.arg || "") + '">' + esc(x.label) + '</button>'; }).join("") + '</div>';
+      }
       h += "</div></div>";
       return h;
     }
@@ -266,7 +269,51 @@
     $("#sideExpertLine").textContent = e ? (e.oneLine || e.stance || "借 TA 的视角陪你聊聊。") : "以倾听与共情为主，不预设流派。";
   }
 
+  function computeMoodValue(s) {
+    if (!s || !s.messages) return 50;
+    var vals = [];
+    for (var i = s.messages.length - 1; i >= 0 && vals.length < 4; i--) {
+      var m = s.messages[i];
+      if (m && m.role === "user" && m.analysis) vals.push(m.analysis);
+    }
+    if (!vals.length) return 50;
+    var sum = 0, wsum = 0;
+    for (var j = 0; j < vals.length; j++) { var w = Math.pow(0.65, j); sum += vals[j].valence * w; wsum += w; }
+    return Math.max(0, Math.min(100, 50 + (sum / wsum) * 50));
+  }
+  function updateWeather() {
+    var layer = document.getElementById("weatherLayer");
+    var mi = document.getElementById("moodIndicator");
+    if (!layer) return;
+    var s = currentSession();
+    var hasData = !!(s && s.messages && s.messages.some(function (m) { return m.role === "user" && m.analysis; }));
+    var val = computeMoodValue(s);
+    if (!hasData) {
+      layer.className = "weather-layer wx-idle"; layer.innerHTML = "";
+      if (mi) mi.hidden = true;
+      window.__pendWeather = "normal";
+    if (window.Mascot && window.Mascot.setWeather) window.Mascot.setWeather("normal");
+      return;
+    }
+    var mode = val < 45 ? "rain" : (val < 65 ? "sun" : "rainbow");
+    layer.className = "weather-layer wx-" + mode;
+    if (mode === "rain") {
+      var n = Math.max(18, Math.min(140, Math.round(45 + (50 - val) / 50 * 100)));
+      var html = "";
+      for (var i = 0; i < n; i++) {
+        html += '<span class="rain-drop" style="left:' + (Math.random() * 100).toFixed(1) + '%;animation-duration:' + (0.5 + Math.random() * 0.7).toFixed(2) + 's;animation-delay:' + (-Math.random() * 1.6).toFixed(2) + 's;opacity:' + (0.35 + Math.random() * 0.5).toFixed(2) + '"></span>';
+      }
+      layer.innerHTML = html;
+    } else {
+      layer.innerHTML = '<div class="wx-sun"></div><div class="wx-cloud c1"></div><div class="wx-cloud c2"></div>' + (mode === "rainbow" ? '<div class="wx-rainbow"></div>' : "");
+    }
+    if (mi) { mi.hidden = false; var t = mi.querySelector(".mi-text"); if (t) t.textContent = "情绪值 " + Math.round(val); mi.setAttribute("data-mode", mode); }
+    window.__pendWeather = mode;
+    if (window.Mascot && window.Mascot.setWeather) window.Mascot.setWeather(mode);
+  }
   function renderEmotion() {
+    updateWeather();
+    updateAiNudge();
     var s = currentSession();
     var last = null;
     if (s) {
@@ -416,6 +463,14 @@
     renderChat();
     renderEmotion();
 
+    var cmd = tryCommand(text, session, expert);
+    if (cmd) {
+      session.messages.push({ role: "assistant", text: cmd.text, at: Date.now(), source: "local", expertName: "", hints: cmd.hints || [] });
+      session.updatedAt = Date.now();
+      save(); renderChat(); renderEmotion();
+      return;
+    }
+
     var risk = analysis.risk.level;
 
     if (risk >= 2) {
@@ -436,7 +491,7 @@
       session.messages.push({
         role: "assistant", text: reply.text, at: Date.now(), source: reply.source,
         expertName: reply.expertName || "", question: reply.question || "", questionFrom: reply.questionFrom || "",
-        refs: reply.refs || []
+        refs: reply.refs || [], hints: buildReplyHints(reply, analysis, text)
       });
       session.updatedAt = Date.now();
       save(); renderChat(); renderEmotion();
@@ -545,38 +600,65 @@
     }).join("");
   }
 
+  function expertCardHtml(e) {
+    var isCur = e.id === state.currentExpertId;
+    var isMine = e.source === "distilled";
+    return '<div class="expert-card">' +
+      '<div class="ec-head"><div class="ec-av">' + initial(e.name) + '</div>' +
+      '<div><div class="ec-name">' + esc(e.name) + '</div>' +
+      '<div class="ec-sub">' + esc(e.school || "") + (e.era ? " · " + esc(e.era) : "") + "</div></div></div>" +
+      '<div class="ec-oneline">' + esc(e.oneLine || e.stance || "借 TA 的视角陪你聊聊。") + "</div>" +
+      '<div class="ec-tags">' + (e.tags || e.bestFor || []).slice(0, 3).map(function (t) { return '<span class="t">' + esc(t) + "</span>"; }).join("") + "</div>" +
+      '<div class="ec-foot"><span class="src">' + (isMine ? "我的提炼" : "基于公开理论提炼") + "</span>" +
+      '<span style="display:flex;gap:8px">' + (isMine ? '<button class="linkbtn danger" data-del="' + esc(e.id) + '">删除</button>' : "") +
+      '<button class="btn primary mini" data-use="' + esc(e.id) + '">' + (isCur ? "当前视角" : "用它陪伴") + "</button></span></div></div>";
+  }
+  function scoreExpertFor(e, analysis, text) {
+    var hay = [e.name, e.school, e.oneLine, e.stance, (e.tags || []).join(" "), (e.bestFor || []).join(" ")].join(" ").toLowerCase();
+    var t = String(text || ""), sc = 0;
+    (e.bestFor || []).concat(e.tags || []).forEach(function (k) { if (k && k.length >= 2 && t.indexOf(k) >= 0) sc += 3; });
+    ((analysis && analysis.themes) || []).forEach(function (th) { if (th && hay.indexOf(th) >= 0) sc += 2; });
+    var bonus = EMO_SCHOOL_BONUS[(analysis && analysis.emotion) || ""] || [];
+    if (bonus.indexOf(e.school) >= 0) sc += 2;
+    return sc;
+  }
+  function lastUserAnalysis() {
+    var s2 = currentSession(); if (!s2 || !s2.messages) return null;
+    for (var i = s2.messages.length - 1; i >= 0; i--) if (s2.messages[i].role === "user") return { text: s2.messages[i].text || "", analysis: s2.messages[i].analysis || null };
+    return null;
+  }
   function renderExperts() {
     renderCategoryTabs();
     renderSchoolFilters();
     var kw = ($("#expertSearch").value || "").trim().toLowerCase();
-    var list = allExperts().filter(function (e) {
-      if ((e.category || "psychology") !== currentCategory) return false;
-      if (currentSchool === "自定义提炼") { if (e.source !== "distilled") return false; }
-      else if (currentSchool !== "全部") { if (e.school !== currentSchool) return false; }
-      if (!kw) return true;
-      var hay = [e.name, e.school, e.oneLine, e.stance, (e.tags || []).join(" "), (e.bestFor || []).join(" ")].join(" ").toLowerCase();
-      return hay.indexOf(kw) !== -1;
-    });
-
-    var catLabel = currentCategory === "philosophy" ? "哲学" : "心理";
-    $("#expertCount").textContent = "「" + catLabel + "」共 " + countByCategory(currentCategory) + " 位 · 全部 " + allExperts().length + " 位";
-    $("#expertEmpty").hidden = list.length > 0;
-    $("#expertGrid").innerHTML = list.map(function (e) {
-      var isCur = e.id === state.currentExpertId;
-      var isMine = e.source === "distilled";
-      return '<div class="expert-card">' +
-        '<div class="ec-head"><div class="ec-av">' + initial(e.name) + '</div>' +
-        '<div><div class="ec-name">' + esc(e.name) + '</div>' +
-        '<div class="ec-sub">' + esc(e.school || "") + (e.era ? " · " + esc(e.era) : "") + "</div></div></div>" +
-        '<div class="ec-oneline">' + esc(e.oneLine || e.stance || "借 TA 的视角陪你聊聊。") + "</div>" +
-        '<div class="ec-tags">' + (e.tags || e.bestFor || []).slice(0, 3).map(function (t) { return '<span class="t">' + esc(t) + "</span>"; }).join("") + "</div>" +
-        '<div class="ec-foot">' +
-        '<span class="src">' + (isMine ? "我的提炼" : "基于公开理论提炼") + "</span>" +
-        '<span style="display:flex;gap:8px">' +
-        (isMine ? '<button class="linkbtn danger" data-del="' + esc(e.id) + '">删除</button>' : "") +
-        '<button class="btn primary mini" data-use="' + esc(e.id) + '">' + (isCur ? "当前视角" : "用它陪伴") + "</button>" +
-        "</span></div></div>";
-    }).join("");
+    var cat = currentCategory;
+    var base = allExperts().filter(function (e) { return (e.category || "psychology") === cat; });
+    function matchKw(e) { if (!kw) return true; var hay = [e.name, e.school, e.oneLine, e.stance, (e.tags || []).join(" "), (e.bestFor || []).join(" ")].join(" ").toLowerCase(); return hay.indexOf(kw) !== -1; }
+    var browsing = !kw && currentSchool === "全部";
+    var grid = $("#expertGrid"), emptyEl = $("#expertEmpty");
+    if (browsing) {
+      var lu = lastUserAnalysis();
+      var recHtml = "";
+      if (lu && lu.analysis) {
+        var rec = base.map(function (e) { return { e: e, sc: scoreExpertFor(e, lu.analysis, lu.text) }; }).filter(function (x) { return x.sc > 0; }).sort(function (a, b) { return b.sc - a.sc; }).slice(0, 6).map(function (x) { return x.e; });
+        if (rec.length) recHtml = '<details class="expert-group" open><summary>✨ 为本次对话推荐（' + rec.length + '）</summary><div class="expert-grid">' + rec.map(expertCardHtml).join("") + "</div></details>";
+      }
+      var bySchool = {};
+      base.forEach(function (e) { var k = e.school || "其他"; (bySchool[k] = bySchool[k] || []).push(e); });
+      var schools = Object.keys(bySchool).map(function (sc) { return '<details class="expert-group"><summary>' + esc(sc) + ' · ' + bySchool[sc].length + ' 位</summary><div class="expert-grid">' + bySchool[sc].map(expertCardHtml).join("") + "</div></details>"; }).join("");
+      grid.innerHTML = '<div class="experts-browse">' + recHtml + schools + "</div>";
+      emptyEl.hidden = true;
+    } else {
+      var list = base.filter(function (e) {
+        if (currentSchool === "自定义提炼") { if (e.source !== "distilled") return false; }
+        else if (currentSchool !== "全部") { if (e.school !== currentSchool) return false; }
+        return matchKw(e);
+      });
+      grid.innerHTML = list.map(expertCardHtml).join("");
+      emptyEl.hidden = list.length > 0;
+    }
+    var catLabel = cat === "philosophy" ? "哲学" : "心理";
+    $("#expertCount").textContent = "「" + catLabel + "」共 " + countByCategory(cat) + " 位 · 全部 " + allExperts().length + " 位";
   }
 
   function useExpert(id) {
@@ -1231,6 +1313,142 @@
       setTimeout(function () { toast("第一次来？点下面的示例说说，或直接开始聊。"); }, 700);
     }
   }
+
+  /* ===== 对话即入口：功能调度 + 情境提示 ===== */
+  function updateAiNudge() {
+    var n = document.getElementById("aiNudge");
+    if (!n) return;
+    try { n.hidden = aiReady(); } catch (e) { n.hidden = false; }
+    if (!n._bound) {
+      n._bound = 1;
+      var b = document.getElementById("aiNudgeBtn");
+      if (b) b.addEventListener("click", function () { if (typeof openSettings === "function") openSettings(); });
+    }
+  }
+  function autoHints(a) {
+    var emo = (a && a.emotion) || "neutral";
+    if (/sadness|anxiety|anger|fear|shame|loneliness|fatigue/.test(emo)) {
+      return [{ label: "换个更理性的视角", act: "tone", arg: "calm" }, { label: "总结这段", act: "summarize" }, { label: "收藏这句", act: "note" }];
+    }
+    if (/joy|hope/.test(emo)) {
+      return [{ label: "记住这份心情", act: "note" }, { label: "总结这段", act: "summarize" }];
+    }
+    return [{ label: "换个专家陪我聊", act: "view", arg: "experts" }, { label: "总结这段", act: "summarize" }];
+  }
+  var EMO_SCHOOL_BONUS = { anxiety: ["认知行为·行为", "人本·存在"], sadness: ["人本·存在", "精神分析·心理动力"], anger: ["认知行为·行为", "家庭·系统"], fear: ["认知行为·行为", "精神分析·心理动力"], shame: ["人本·存在", "精神分析·心理动力"], loneliness: ["人本·存在", "发展·依恋·神经"], fatigue: ["人本·存在", "积极·社会·沟通"], joy: ["积极·社会·沟通"], hope: ["人本·存在", "积极·社会·沟通"] };
+  function recommendExpert(analysis, text) {
+    var list = allExperts(), best = null, bestScore = 0, t = String(text || "");
+    var themes = (analysis && analysis.themes) || [];
+    var bonus = EMO_SCHOOL_BONUS[(analysis && analysis.emotion) || ""] || [];
+    list.forEach(function (e) {
+      var hay = [e.name, e.school, e.oneLine, e.stance, (e.tags || []).join(" "), (e.bestFor || []).join(" ")].join(" ").toLowerCase();
+      var sc = 0;
+      (e.bestFor || []).concat(e.tags || []).forEach(function (k) { if (k && k.length >= 2 && t.indexOf(k) >= 0) sc += 3; });
+      themes.forEach(function (th) { if (th && hay.indexOf(th) >= 0) sc += 2; });
+      if (bonus.indexOf(e.school) >= 0) sc += 2;
+      if (sc > bestScore) { bestScore = sc; best = e; }
+    });
+    return { expert: best, score: bestScore };
+  }
+  function buildReplyHints(reply, analysis, text) {
+    if (reply.hints && reply.hints.length) return reply.hints;
+    var hs = autoHints(analysis).slice();
+    var rec = recommendExpert(analysis, text);
+    if (rec.expert && rec.score >= 3) {
+      var nm = rec.expert.name || "";
+      hs.unshift({ label: "换成「" + (nm.length > 6 ? nm.slice(0, 6) : nm) + "」的视角", act: "expert", arg: rec.expert.id });
+    } else {
+      hs.push({ label: "帮我找更贴合的角度", act: "findExpert" });
+    }
+    return hs;
+  }
+  function findOnline() {
+    var s2 = currentSession(), q = "";
+    if (s2 && s2.messages) for (var i = s2.messages.length - 1; i >= 0; i--) { if (s2.messages[i].role === "user") { q = s2.messages[i].text || ""; break; } }
+    q = q.slice(0, 40);
+    var isBackend = /^(localhost|127\.0\.0\.1)$/.test(location.hostname) || !!window.__API_BASE || new URLSearchParams(location.search).get("dev") === "1";
+    if (!isBackend) { toast("联网寻找需本地后端：node emotion/server.js"); switchView("experts"); return; }
+    var base = (window.__API_BASE || "");
+    toast("去网上帮你找找更贴合的思路…");
+    fetch(base + "/api/find?q=" + encodeURIComponent(q)).then(function (r) { return r.json(); }).then(function (j) {
+      if (j && j.ok && j.results && j.results.length) {
+        var lines = j.results.map(function (x) { return "· " + x.title + "\n  " + x.url; }).join("\n");
+        pushAssistantText("我在网上找到一些可能相关的思路，看看有没有用：\n" + lines + "\n（想让我用上的话，把链接贴进「素材库」，我学完就能自然用。）");
+      } else { toast("没找到合适的，先看看专家库吧"); switchView("experts"); }
+    }).catch(function () { toast("联网失败，先看看专家库"); switchView("experts"); });
+  }
+  function lastAssistantText() {
+    var s2 = currentSession();
+    if (!s2) return "";
+    for (var i = s2.messages.length - 1; i >= 0; i--) if (s2.messages[i].role === "assistant" && s2.messages[i].text) return s2.messages[i].text;
+    return "";
+  }
+  function pushAssistantText(text, hints) {
+    var s2 = getOrCreateSession();
+    s2.messages.push({ role: "assistant", text: text, at: Date.now(), source: "local", expertName: "", hints: hints || [] });
+    s2.updatedAt = Date.now();
+    save(); renderChat(); renderEmotion();
+  }
+  function toneLabel(k) { var t = TONES.filter(function (x) { return x.key === k; })[0]; return t ? t.label : k; }
+  function setTone(k) { state.chatRef.tone = k; save(); toast("好，我换个「" + toneLabel(k) + "」的方式陪你"); }
+  function runSummarize() {
+    var s2 = currentSession();
+    if (!s2 || !s2.messages.length) { pushAssistantText("我们还没怎么聊呢，说点什么我就能帮你回顾。"); return; }
+    var sum = Engine.summarizeConversation(s2.messages);
+    if (!sum.turns) { pushAssistantText("我们才刚开始，多说说，我就能帮你回顾。"); return; }
+    var txt = "我们一起聊了 " + sum.turns + " 轮，情绪多是「" + sum.dominantEmotion + "」，整体" + sum.trend + "。";
+    txt += sum.trend === "走低" ? "别急，我陪着你慢慢来。" : (sum.trend === "回暖" ? "能感觉到你在变好，真好。" : "我在，慢慢说。");
+    pushAssistantText(txt, [{ label: "收藏这段", act: "note" }, { label: "继续聊", act: "focus" }]);
+  }
+  function tryCommand(text, session, expert) {
+    var t = String(text || "");
+    if (/(怎么用|能做什么|你能干|会做什么|帮助|有什么功能|怎么使用)/.test(t)) {
+      return { text: "我一直都在，直接跟我说就行：\n·「换个更理性的视角」换陪伴方式\n·「换个专家」「用XX的视角」换陪你的人\n·「总结一下」回顾我们聊的\n·「收藏这句」收进小话本\n·「帮我提炼一个说话方式」去人物速写\n·「我想让你学这个」投喂素材\n想从哪开始都行。", hints: [{ label: "总结这段", act: "summarize" }, { label: "换个视角", act: "tone", arg: "calm" }] };
+    }
+    if (/(总结|回顾|复盘|聊了啥|聊了什么|概括一下|梳理一下)/.test(t)) {
+      var sum = Engine.summarizeConversation((session && session.messages) || []);
+      if (!sum || !sum.turns) return { text: "我们还没聊几句呢，多说说，我才能帮你回顾。" };
+      var x = "我们一起聊了 " + sum.turns + " 轮，情绪多是「" + sum.dominantEmotion + "」，整体" + sum.trend + "。";
+      x += sum.trend === "走低" ? "别急，我陪着你慢慢来。" : (sum.trend === "回暖" ? "能感觉到你在变好，真好。" : "我在，慢慢说。");
+      return { text: x, hints: [{ label: "收藏这段", act: "note" }, { label: "换个视角", act: "tone", arg: "calm" }] };
+    }
+    var toneMap = [[/(理性|冷静|清晰|客观)/, "calm"], [/(温柔|暖心|柔和)/, "warm"], [/(诗意|文艺|留白)/, "poetic"], [/(幽默|轻松|搞笑)/, "humor"], [/(哲理|哲思|深刻)/, "philo"], [/(行动|建议|方法|步骤|办法)/, "action"], [/(直接|坦诚|直白)/, "direct"]];
+    if (/(换.*(方式|语气|风格|调|说|聊)|温柔点|理性点|直接点|换个说法)/.test(t)) {
+      for (var i = 0; i < toneMap.length; i++) if (toneMap[i][0].test(t)) { setTone(toneMap[i][1]); return { text: "好，我换成「" + toneLabel(toneMap[i][1]) + "」的方式陪你。" }; }
+      return { text: "想让我怎么陪你？可以更理性、更温柔、更直接、更诗意，或更行动一点。", hints: [{ label: "更理性", act: "tone", arg: "calm" }, { label: "更温柔", act: "tone", arg: "warm" }, { label: "更直接", act: "tone", arg: "direct" }] };
+    }
+    if (/(换.*专家|换个人陪|换个人聊|用(.+?)的视角|切换到?(.+?)视角)/.test(t)) {
+      var m = t.match(/用(.+?)的视角|切换到?(.+?)视角/);
+      if (m) { var nm = (m[1] || m[2] || "").trim(); var e = allExperts().filter(function (xx) { return nm && xx.name && xx.name.indexOf(nm) >= 0; })[0]; if (e) { useExpert(e.id); return { text: "好，我换成「" + e.name + "」的视角来陪你。" }; } }
+      return { text: "我可以换不同的人陪你。去专家库挑一个，或告诉我想以谁的视角聊。", hints: [{ label: "打开专家库", act: "view", arg: "experts" }] };
+    }
+    if (/(提炼|速写|人物卡|学.*(说话|语气|表达|风格)|模仿.*说话)/.test(t)) {
+      return { text: "想提炼一个人的说话方式呀，我带你到「人物速写」，那里的提炼器几秒就能出一张人物卡。", hints: [{ label: "去人物速写", act: "view", arg: "distill" }] };
+    }
+    if (/(投喂|喂给|学这篇|学这个|学一下|补充知识|让你学|学习素材)/.test(t)) {
+      return { text: "想让我学新东西，我带你去「素材库」——贴文章或视频链接就能自动抓取蒸馏，学完我就能自然用上。", hints: [{ label: "去素材库", act: "view", arg: "feed" }] };
+    }
+    if (/(收藏|记到.*话本|收进话本|记住这句|保存这句|存下来)/.test(t)) {
+      var lt = lastAssistantText();
+      var okn = lt ? addNote(lt, { source: "对话收藏", kind: "note" }) : false;
+      return { text: okn ? "好，我刚说的那句已经收进小话本了。" : "还没什么可收藏的，我们再多聊聊。" };
+    }
+    return null;
+  }
+  function hintAction(act, arg) {
+    if (act === "view") switchView(arg);
+    else if (act === "expert") { useExpert(arg); toast("已切换到该视角陪你"); }
+    else if (act === "findExpert") { findOnline(); }
+    else if (act === "tone") setTone(arg);
+    else if (act === "summarize") runSummarize();
+    else if (act === "note") { var tx = lastAssistantText(); if (tx) { addNote(tx, { source: "对话收藏", kind: "note" }); toast("已收进小话本"); } }
+    else if (act === "focus") { var inp = document.getElementById("chatInput"); if (inp) inp.focus(); }
+  }
+  document.addEventListener("click", function (e) {
+    var chip = e.target && e.target.closest ? e.target.closest(".hint-chip") : null;
+    if (!chip) return;
+    hintAction(chip.getAttribute("data-act"), chip.getAttribute("data-arg"));
+  });
 
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);
   else init();

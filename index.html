@@ -86,6 +86,12 @@
     <div class="views">
       <!-- ============ 01 陪伴对谈 ============ -->
       <section class="view" id="view-chat">
+        <div class="weather-layer" id="weatherLayer" aria-hidden="true"></div>
+        <div class="mood-indicator" id="moodIndicator" hidden><span class="mi-dot"></span><span class="mi-text">情绪值 50</span></div>
+        <div class="ai-nudge" id="aiNudge" hidden>
+          <span class="ai-nudge-txt">现在用的是「本地共情」离线规则，读不懂你的具体心事、回复会比较简单。</span>
+          <button class="btn primary mini" id="aiNudgeBtn">开启 AI 智能陪伴</button>
+        </div>
         <div class="chat-shell">
           <div class="chat-main">
             <div class="chat-head">

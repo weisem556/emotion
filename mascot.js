@@ -132,6 +132,7 @@
     this._audio = null; this._lastLine = "";
     root.classList.add("mascot");
     root.innerHTML = '<div class="mascot-obj"><div class="duck-wrap">' + duckSvg() + "</div>" +
+      '<div class="m-weather" aria-hidden="true"><span class="mw mw-umbrella"></span><span class="mw mw-glasses"></span><span class="mw mw-camera"></span></div>' +
       '<div class="mascot-bubble" hidden><span class="mb-text"></span><button class="mb-speak" type="button" title="朗读台词">🔊</button></div></div>';
     this.obj = root.querySelector(".mascot-obj");
     this.duck = root.querySelector(".duck");
@@ -143,6 +144,11 @@
     var self = this;
     if (this.big) setTimeout(function () { self.say(resolveGreeting(window.__sessionId || "default")); }, 700);
   }
+
+  Mascot.prototype.setWeather = function (mode) {
+    this.weather = mode || "normal";
+    try { this.root.setAttribute("data-weather", this.weather); } catch (e) {}
+  };
 
   Mascot.prototype.setMood = function (mood) {
     this.mood = mood;
@@ -401,6 +407,7 @@
     if (stage) instances.push(new Mascot(stage, { big: true }));
     if (fab) instances.push(new Mascot(fab, { big: false }));
     watchChat();
+    if (window.__pendWeather && global.Mascot && global.Mascot.setWeather) global.Mascot.setWeather(window.__pendWeather);
   }
 
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);
@@ -410,6 +417,7 @@
     instances: instances,
     poke: function (mood) { if (instances[0]) instances[0].poke(mood || "happy"); },
     say: function (text) { if (instances[0]) instances[0].say(text); },
-    greet: function () { if (instances[0]) instances[0].say(resolveGreeting(window.__sessionId || "default")); }
+    greet: function () { if (instances[0]) instances[0].say(resolveGreeting(window.__sessionId || "default")); },
+    setWeather: function (mode) { instances.forEach(function (m) { m.setWeather(mode); }); }
   };
 })(window);
