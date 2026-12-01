@@ -535,7 +535,14 @@
     '厌恶': 'disgust', '幽默': 'humor', '美': 'beauty', '审美': 'aesthetics',
     '行动': 'action', '自主': 'autonomy', '感受质': 'qualia', '意向性': 'intentionality',
     '表征': 'representation', '本质': 'nature', '理论': 'theory', '哲学': 'philosophy', '心理学': 'psychology',
-    '心理障碍': 'mental disorder', '精神障碍': 'mental disorder', '人格同一性': 'personal identity'
+    '心理障碍': 'mental disorder', '精神障碍': 'mental disorder', '人格同一性': 'personal identity',
+    '决定': 'decision decide choice', '决策': 'decision', '选择': 'choice', '偏好': 'preference',
+    '不理性': 'irrational bounded rationality', '非理性': 'irrational bounded rationality', '有限理性': 'bounded rationality',
+    '偏差': 'bias', '风险': 'risk', '效用': 'utility', '福利': 'welfare well-being',
+    '政府': 'paternalism government', '家长': 'paternalism', '替我做主': 'paternalism', '替人做决定': 'paternalism',
+    '助推': 'nudge', '干预': 'intervention paternalism', '可行能力': 'capability approach', '自由': 'freedom liberty',
+    '激励': 'incentive', '稀缺': 'scarcity', '损失厌恶': 'loss aversion', '前景理论': 'prospect theory',
+    '享乐适应': 'hedonic adaptation', '社会选择': 'social choice', '公平': 'fairness justice', '满意度': 'satisfaction'
   };
 
   /* 检索：用户原话 2-gram 命中权重 2，主导情绪词表命中权重 1；留高分前 k 条 */
@@ -589,7 +596,8 @@
     var base = Array.isArray(global.__knowledgeSeed) ? global.__knowledgeSeed
       : (Array.isArray(global.TINGYU_FEED_SEED) ? global.TINGYU_FEED_SEED : []);
     var extra = Array.isArray(global.__extraKnowledge) ? global.__extraKnowledge : [];
-    var seed = base.concat(extra);
+    var extraStatic = Array.isArray(global.EXTRA_KNOWLEDGE) ? global.EXTRA_KNOWLEDGE : [];
+    var seed = base.concat(extra).concat(extraStatic);
     if (!seed.length) return "";
     var chunks = splitKnowledgeChunks(seed);
     var hits = retrieveKnowledge(query, chunks, 2, 2, analysis);
@@ -608,7 +616,8 @@
     var base = Array.isArray(global.__knowledgeSeed) ? global.__knowledgeSeed
       : (Array.isArray(global.TINGYU_FEED_SEED) ? global.TINGYU_FEED_SEED : []);
     var extra = Array.isArray(global.__extraKnowledge) ? global.__extraKnowledge : [];
-    var seed = base.concat(extra);
+    var extraStatic = Array.isArray(global.EXTRA_KNOWLEDGE) ? global.EXTRA_KNOWLEDGE : [];
+    var seed = base.concat(extra).concat(extraStatic);
     if (!seed.length) return [];
     return retrieveKnowledge(query, splitKnowledgeChunks(seed), 2, 2, analysis);
   }

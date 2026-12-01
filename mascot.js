@@ -82,17 +82,17 @@
     return [
       '<svg class="duck" data-mood="idle" viewBox="0 0 220 220" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">',
       '<ellipse class="m-ground" cx="110" cy="198" rx="40" ry="8" fill="#000" opacity="0.12"/>',
-      '<ellipse cx="90" cy="188" rx="17" ry="8" fill="#ff9f43"/>',
-      '<ellipse cx="130" cy="188" rx="17" ry="8" fill="#ff9f43"/>',
+      '<ellipse class="m-foot m-foot-l" cx="90" cy="188" rx="17" ry="8" fill="#ff9f43"/>',
+      '<ellipse class="m-foot m-foot-r" cx="130" cy="188" rx="17" ry="8" fill="#ff9f43"/>',
       '<path class="m-body" d="M110 62 C150 62 170 92 170 128 C170 166 146 192 110 192 C74 192 50 166 50 128 C50 92 70 62 110 62 Z" fill="#fbf9f6"/>',
       '<path d="M62 150 C86 166 134 166 158 150 L154 182 C128 194 92 194 66 182 Z" fill="#6d7c3e"/>',
       '<path d="M110 162 L110 190" stroke="#5a6733" stroke-width="3" opacity="0.5"/>',
-      '<path d="M170 150 q15 -3 17 8 q-13 4 -17 -8 Z" fill="#f1ece6"/>',
-      '<path d="M80 138 q26 -12 58 2" stroke="#efe9e3" stroke-width="13" fill="none" stroke-linecap="round"/>',
-      '<path d="M140 141 q-24 -14 -58 -2" stroke="#fbf9f6" stroke-width="12" fill="none" stroke-linecap="round"/>',
+      '<path class="m-wing" d="M170 150 q15 -3 17 8 q-13 4 -17 -8 Z" fill="#f1ece6"/>',
+      '<path class="m-wing" d="M80 138 q26 -12 58 2" stroke="#efe9e3" stroke-width="13" fill="none" stroke-linecap="round"/>',
+      '<path class="m-wing" d="M140 141 q-24 -14 -58 -2" stroke="#fbf9f6" stroke-width="12" fill="none" stroke-linecap="round"/>',
       '<path d="M96 67 q14 10 28 0" stroke="#e6dfd8" stroke-width="3" fill="none"/>',
       '<circle class="m-head" cx="110" cy="78" r="46" fill="#fbf9f6"/>',
-      '<path d="M104 33 q-2 -16 8 -24 q-2 12 8 16" fill="none" stroke="#fbf9f6" stroke-width="6" stroke-linecap="round"/>',
+      '<path class="m-antenna" d="M104 33 q-2 -16 8 -24 q-2 12 8 16" fill="none" stroke="#fbf9f6" stroke-width="6" stroke-linecap="round"/>',
       '<ellipse class="m-cheek m-cheek-l" cx="80" cy="92" rx="9" ry="6" fill="#ff9fb5"/>',
       '<ellipse class="m-cheek m-cheek-r" cx="140" cy="92" rx="9" ry="6" fill="#ff9fb5"/>',
       '<path class="m-beak" d="M96 88 q14 -7 28 0 q-6 13 -14 13 q-8 0 -14 -13 Z" fill="#ff9f43"/>',
@@ -166,7 +166,8 @@
     return text;
   };
 
-  Mascot.prototype.boop = function () {
+  Mascot.prototype.boop = function (base) {
+    base = base || 520;
     try {
       var AC = global.AudioContext || global.webkitAudioContext;
       if (!AC) return;
@@ -174,8 +175,8 @@
       var ctx = this._audio, t = ctx.currentTime;
       var o = ctx.createOscillator(), g = ctx.createGain();
       o.type = "sine";
-      o.frequency.setValueAtTime(520, t);
-      o.frequency.exponentialRampToValueAtTime(760, t + 0.09);
+      o.frequency.setValueAtTime(base, t);
+      o.frequency.exponentialRampToValueAtTime(Math.round(base * 1.46), t + 0.09);
       g.gain.setValueAtTime(0.0001, t);
       g.gain.exponentialRampToValueAtTime(0.1, t + 0.02);
       g.gain.exponentialRampToValueAtTime(0.0001, t + 0.18);
@@ -221,6 +222,45 @@
     this._moodT = setTimeout(function () { self.setMood("idle"); }, 2800);
   };
 
+  var PART_REACT = {
+    head:    { mood: "happy", anim: "react-head",    freq: 600, line: ["摸头要收钱的哦～", "嘿嘿，被摸头了。", "再摸就秃啦！"] },
+    cheek:   { mood: "shy",   anim: "react-cheek",   freq: 680, line: ["别戳脸啦，会红的。", "脸、脸要烧起来了…", "唔…有点痒。"] },
+    beak:    { mood: "shy",   anim: "react-beak",    freq: 760, line: ["唔！你戳到嘴啦。", "话、话要被打断啦。", "咦？"] },
+    body:    { mood: "happy", anim: "react-tummy",   freq: 520, line: ["哈哈哈好痒！", "别挠肚子啦～", "咕噜咕噜…"] },
+    wing:    { mood: "happy", anim: "react-wing",    freq: 640, line: ["扑棱扑棱～", "翅膀要飞起来啦。", "我挥我挥！"] },
+    foot:    { mood: "happy", anim: "react-foot",    freq: 720, line: ["踩到我的脚啦！", "痒！", "要摔啦要摔啦。"] },
+    antenna: { mood: "shy",   anim: "react-antenna", freq: 820, line: ["疼疼疼，别揪呆毛！", "那是天线不是把手啦。", "哎哟…"] }
+  };
+
+  Mascot.prototype.hitPart = function (ev) {
+    var t = ev.target;
+    function has(c) { try { return t.closest && t.closest("." + c); } catch (e) { return null; } }
+    if (has("m-antenna")) return "antenna";
+    if (has("m-cheek")) return "cheek";
+    if (has("m-beak")) return "beak";
+    if (has("m-foot")) return "foot";
+    if (has("m-wing")) return "wing";
+    if (has("m-head")) return "head";
+    if (has("m-body")) return "body";
+    return "body";
+  };
+
+  Mascot.prototype.reactPart = function (part) {
+    var all = ["react-head", "react-cheek", "react-beak", "react-tummy", "react-wing", "react-foot", "react-antenna"];
+    var r = PART_REACT[part] || PART_REACT.body;
+    var self = this;
+    all.forEach(function (c) { self.duck.classList.remove(c); });
+    void this.duck.offsetWidth;
+    this.duck.classList.add(r.anim);
+    this.setMood(r.mood);
+    this.say(pick(r.line));
+    this.boop(r.freq);
+    if (part === "foot" || part === "wing") { this.vy = -6; this.vx = (Math.random() * 4 - 2); kick(); }
+    this.scheduleIdle();
+    clearTimeout(this._partT);
+    this._partT = setTimeout(function () { self.duck.classList.remove(r.anim); self.setMood("idle"); }, 950);
+  };
+
   Mascot.prototype.update = function () {
     this.obj.style.transform = "translate(" + this.px.toFixed(1) + "px," + this.py.toFixed(1) + "px) rotate(" + this.rot.toFixed(2) + "deg)";
   };
@@ -261,7 +301,7 @@
     this.root.addEventListener("click", function (ev) {
       if (ev.target.closest(".mb-speak")) return;
       if (self._justDragged) { self._justDragged = false; return; }
-      self.poke(self.big ? "happy" : "curious");
+      self.reactPart(self.hitPart(ev));
     });
     this.root.addEventListener("dblclick", function () {
       self.squash();

@@ -310,18 +310,19 @@ html.is-dev .dev-only { display: flex !important; }
 .side-note b { color: var(--warm); }
 
 /* ============================================================
-   EXPERTS
+   EXPERTS（专业冷色：深蓝 / 青，区别于陪伴区暖色）
    ============================================================ */
+#view-experts { --warm: #4f7cff; --warm-2: #2f5fd0; --rose: #3fa9c9; --lav: #5b8def; }
 .experts-toolbar { display: flex; flex-direction: column; gap: 14px; margin-bottom: 14px; }
 .search-wrap input {
   width: 100%; max-width: 460px; padding: 12px 16px; border-radius: 999px;
   border: 1px solid var(--line-strong); background: rgba(0,0,0,0.3); color: var(--text); outline: none; font-size: 14px;
 }
-.search-wrap input:focus { border-color: rgba(255,159,118,0.55); box-shadow: 0 0 0 3px rgba(255,159,118,0.1); }
+.search-wrap input:focus { border-color: rgba(79,124,255,0.55); box-shadow: 0 0 0 3px rgba(79,124,255,0.12); }
 .category-tabs { display: flex; gap: 8px; margin-bottom: 2px; }
 .cat-tab { display: inline-flex; align-items: center; gap: 8px; padding: 9px 18px; border-radius: 999px; border: 1px solid var(--line-strong); background: transparent; color: var(--text-dim); cursor: pointer; font-size: 14px; font-weight: 500; transition: all 0.2s var(--ease); }
 .cat-tab:hover { color: var(--text); background: rgba(255,255,255,0.04); }
-.cat-tab.active { color: #241016; background: linear-gradient(135deg, var(--warm), var(--rose)); border-color: transparent; }
+.cat-tab.active { color: #ffffff; background: linear-gradient(135deg, var(--warm), var(--rose)); border-color: transparent; }
 .cat-tab .ct-num { font-size: 11px; font-family: var(--mono); opacity: 0.85; }
 .school-filters { display: flex; flex-wrap: wrap; gap: 8px; }
 .sf {
@@ -329,7 +330,7 @@ html.is-dev .dev-only { display: flex !important; }
   background: rgba(255,255,255,0.03); color: var(--text-dim); cursor: pointer; font-size: 12.5px; transition: all 0.2s var(--ease);
 }
 .sf:hover { color: var(--text); border-color: var(--line-strong); }
-.sf.active { color: #241016; background: linear-gradient(135deg, var(--warm), var(--rose)); border-color: transparent; font-weight: 600; }
+.sf.active { color: #ffffff; background: linear-gradient(135deg, var(--warm), var(--rose)); border-color: transparent; font-weight: 600; }
 .experts-meta { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 16px; font-size: 12px; color: var(--muted); }
 .experts-note { font-size: 11.5px; }
 .expert-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 14px; }
@@ -338,7 +339,7 @@ html.is-dev .dev-only { display: flex !important; }
   background: linear-gradient(180deg, rgba(255,255,255,0.05), rgba(255,255,255,0.015));
   display: flex; flex-direction: column; gap: 10px; transition: all 0.22s var(--ease);
 }
-.expert-card:hover { border-color: rgba(255,159,118,0.42); transform: translateY(-2px); box-shadow: 0 20px 40px -24px rgba(255,126,107,0.5); }
+.expert-card:hover { border-color: rgba(79,124,255,0.45); transform: translateY(-2px); box-shadow: 0 20px 40px -24px rgba(79,124,255,0.5); }
 .ec-head { display: flex; gap: 11px; align-items: center; }
 .ec-av { width: 40px; height: 40px; border-radius: 11px; flex: none; display: grid; place-items: center; font-size: 16px; font-weight: 600; color: #241016; background: linear-gradient(135deg, var(--warm), var(--lav)); }
 .ec-name { font-size: 14.5px; font-weight: 600; }
@@ -640,3 +641,25 @@ input[type="range"]::-moz-range-thumb { width: 16px; height: 16px; border-radius
 .feed-meta { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 11px; color: var(--muted); }
 .feed-ops { display: flex; gap: 12px; }
 @media (max-width: 760px){ .feed-list { grid-template-columns: 1fr; } .feed-foot { flex-direction: column; align-items: stretch; } }
+
+/* ===== 小屿分区互动动画（不同部位不同反应） ===== */
+.duck .m-head, .duck .m-cheek, .duck .m-beak, .duck .m-wing, .duck .m-foot, .duck .m-antenna { transform-box: fill-box; transform-origin: center; }
+@keyframes reactHeadKf { 0%,100%{transform:scale(1) rotate(0)} 30%{transform:scale(1.09) rotate(-5deg)} 65%{transform:scale(1.05) rotate(4deg)} }
+.duck.react-head .m-head { animation: reactHeadKf .6s var(--ease); }
+@keyframes reactCheekKf { 0%,100%{transform:scale(1);opacity:.72} 40%{transform:scale(1.55);opacity:1} }
+.duck.react-cheek .m-cheek { animation: reactCheekKf .6s var(--ease); }
+@keyframes reactBeakKf { 0%,100%{transform:scale(1)} 45%{transform:scale(1.2,.78)} }
+.duck.react-beak .m-beak { animation: reactBeakKf .5s var(--ease); }
+@keyframes reactWingKf { 0%,100%{transform:rotate(0)} 25%{transform:rotate(-15deg)} 75%{transform:rotate(11deg)} }
+.duck.react-wing .m-wing { animation: reactWingKf .45s var(--ease) 2; }
+@keyframes reactFootKf { 0%,100%{transform:translateY(0)} 50%{transform:translateY(-3px)} }
+.duck.react-foot .m-foot { animation: reactFootKf .3s var(--ease) 2; }
+@keyframes reactAntennaKf { 0%,100%{transform:rotate(0)} 30%{transform:rotate(20deg) scaleY(.82)} 65%{transform:rotate(-13deg)} }
+.duck.react-antenna .m-antenna { animation: reactAntennaKf .6s var(--ease); }
+@keyframes reactTummyKf { 0%,100%{transform:scale(1)} 35%{transform:scale(1.08,.9)} 70%{transform:scale(.96,1.05)} }
+.duck.react-tummy { animation: reactTummyKf .6s var(--ease); }
+
+/* 下拉选择器美化：深色专业，替换系统默认浅灰弹层 */
+.field select { -webkit-appearance: none; -moz-appearance: none; appearance: none; background-color: #171320; background-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8'%3E%3Cpath d='M1 1l5 5 5-5' fill='none' stroke='%23a99fb0' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 13px center; background-size: 12px 8px; padding-right: 36px; cursor: pointer; }
+.field select:hover { border-color: var(--line-strong); }
+.field select option { background-color: #171320; color: #ece6ef; }

@@ -62,20 +62,23 @@
     toast._t = setTimeout(function () { el.className = "toast"; }, 3400);
   }
 
+  var VOICE_ENABLED = true; /* 语音已启用；自动优选中文自然语音（Edge 晓晓/云希等） */
+  function voiceScore(v) { var n = ((v && v.name) || "") + " " + ((v && v.voiceURI) || ""); var s = 0; if (/^zh/i.test((v && v.lang) || "")) s += 100; else if (/chinese|中文|普通话/i.test(n)) s += 80; if (/natural|online|neural/i.test(n)) s += 50; if (/xiaoxiao|xiaoyi|yunxi|yunyang|yunxia|xiaomo|晓晓|晓伊|云希|云扬|晓墨/i.test(n)) s += 40; if (/google/i.test(n)) s += 20; if (/huihui|kangkang|yaoyao|default|compact|espeak/i.test(n)) s -= 20; return s; }
+  function pickBestVoice(voices) { voices = (voices || []).slice(); if (!voices.length) return null; voices.sort(function (a, b) { return voiceScore(b) - voiceScore(a); }); return voices[0]; }
   /* ---------------- 语音合成（浏览器原生 TTS） ---------------- */
   var TTS = (function () {
     var synth = window.speechSynthesis;
     var supported = !!synth;
     function listVoices() { try { return supported ? synth.getVoices() : []; } catch (e) { return []; } }
     function speak(text, opts) {
-      if (!supported) return false;
+      if (!supported || !VOICE_ENABLED) return false;
       try {
         synth.cancel();
         var u = new SpeechSynthesisUtterance(String(text || ""));
         var voices = listVoices();
         var v = null;
         if (opts && opts.uri) v = voices.filter(function (x) { return x.voiceURI === opts.uri; })[0] || null;
-        if (!v) v = voices.filter(function (x) { return /^zh/i.test(x.lang); })[0] || null;
+        if (!v) v = pickBestVoice(voices);
         if (v) u.voice = v;
         u.lang = (v && v.lang) || "zh-CN";
         u.rate = (opts && opts.rate) || 1;
@@ -192,7 +195,7 @@
   function mountForge() {
     var f = $("#forgeFrame");
     if (!f) return;
-    var want = "dialogue-forge/index.html";
+    var want = "../dialogue-forge/index.html";
     if (!f.getAttribute("src") || f.getAttribute("src") === "about:blank") f.setAttribute("src", want);
   }
 
@@ -224,7 +227,7 @@
         h += '<span class="knowledge-ref" data-act="know" data-idx="' + idx + '" title="点击查看参考原文">📚 ' + esc(rlabel.length > 12 ? rlabel.slice(0, 12) + "…" : rlabel) + (m.refs.length > 1 ? " 等" + m.refs.length + "条" : "") + '</span>';
       }
       if (withTools) {
-        h += '<span class="bubble-tools"><button data-act="speak" data-idx="' + idx + '">🔊 朗读</button><button data-act="copy" data-idx="' + idx + '">复制</button><button data-act="note" data-idx="' + idx + '">♡ 收藏</button></span>';
+        h += '<span class="bubble-tools">' + (VOICE_ENABLED ? '<button data-act="speak" data-idx="' + idx + '">🔊 朗读</button>' : '') + '<button data-act="copy" data-idx="' + idx + '">复制</button><button data-act="note" data-idx="' + idx + '">♡ 收藏</button></span>';
       }
       h += "</div>";
       if (m.refs && m.refs.length) {
@@ -822,7 +825,7 @@
   function populateVoices() {
     var voices = TTS.listVoices();
     var zh = voices.filter(function (v) { return /^zh/i.test(v.lang); });
-    var use = zh.length ? zh : voices;
+    var use = (zh.length ? zh : voices).slice().sort(function (a, b) { return voiceScore(b) - voiceScore(a); });
     var sel = $("#voiceSelect");
     if (!use.length) {
       sel.innerHTML = '<option value="">（未检测到可用音色）</option>';

@@ -1,8 +1,8 @@
 /* ============================================================
    听屿 TinV · 知识链接（前端）
-   - 素材库(07)里贴 URL → 调本地后端 /api/learn 抓取+蒸馏+入库
-   - 启动时从 /api/knowledge 拉取已学知识，合并进 RAG 知识源（window.__extraKnowledge）
-   - 无后端时静默降级，不影响纯静态使用
+   - 本地有后端(?dev=1/ localhost)：贴 URL → /api/learn 抓取+蒸馏+入库；/api/knowledge 拉取
+   - 纯静态部署(如 GitHub Pages)：自动降级为只读，从静态 knowledge-dynamic.js 的
+     window.EXTRA_KNOWLEDGE 读取已学知识并展示，RAG 也用它；学习按钮置「在线只读」
    ============================================================ */
 (function (global) {
   "use strict";
@@ -12,9 +12,7 @@
     try {
       var p = new URLSearchParams(location.search);
       return p.get("dev") === "1" || /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
-    } catch (e) {
-      return false;
-    }
+    } catch (e) { return false; }
   }
   function $(s, r) { return (r || document).querySelector(s); }
   function esc(v) { return String(v == null ? "" : v).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); }
@@ -23,13 +21,21 @@
     el.textContent = msg; el.className = "toast show" + (type === "err" ? " err" : "");
     clearTimeout(toast._t); toast._t = setTimeout(function () { el.className = "toast"; }, 3200);
   }
+  function staticData() { return Array.isArray(global.EXTRA_KNOWLEDGE) ? global.EXTRA_KNOWLEDGE : null; }
+
+  function applyList(list) {
+    if (Array.isArray(list) && list.length) global.__extraKnowledge = list;
+    else if (staticData()) global.__extraKnowledge = staticData();
+    render();
+  }
 
   function loadKnowledge() {
-    if (!backendEnabled()) { render(); return; }
+    var sd = staticData();
+    if (!backendEnabled()) { applyList(sd); return; }
     fetch(apiBase() + "/api/knowledge", { cache: "no-store" })
-      .then(function (r) { return r.ok ? r.json() : []; })
-      .then(function (list) { if (Array.isArray(list)) { global.__extraKnowledge = list; render(); } })
-      .catch(function () {});
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (list) { applyList(list || sd); })
+      .catch(function () { applyList(sd); });
   }
 
   function render() {
@@ -51,7 +57,7 @@
     var status = document.getElementById("kbStatus");
     var btn = document.getElementById("kbLearn");
     if (!backendEnabled()) {
-      toast("知识链接仅支持本地开发模式：node emotion/server.js 后使用 ?dev=1", "err");
+      toast("在线版为只读知识库；学习新链接需本地运行 node emotion/server.js 后访问 ?dev=1", "err");
       return;
     }
     if (!/^https?:\/\//i.test(url)) { toast("请贴一个 http(s) 链接", "err"); return; }
@@ -79,17 +85,19 @@
 
   function bind() {
     var view = document.getElementById("view-feed");
-    if (!view || view.getAttribute("data-kb-bound")) return;
-    view.setAttribute("data-kb-bound", "1");
-    var btn = document.getElementById("kbLearn");
-    if (btn) btn.addEventListener("click", function () { learn((document.getElementById("kbUrl") || {}).value || ""); });
-    var inp = document.getElementById("kbUrl");
-    if (inp) inp.addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); learn(inp.value || ""); } });
+    if (!view) return;
+    if (!view.getAttribute("data-kb-bound")) {
+      view.setAttribute("data-kb-bound", "1");
+      var btn0 = document.getElementById("kbLearn");
+      if (btn0) btn0.addEventListener("click", function () { learn((document.getElementById("kbUrl") || {}).value || ""); });
+      var inp = document.getElementById("kbUrl");
+      if (inp) inp.addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); learn(inp.value || ""); } });
+    }
     if (!backendEnabled()) {
-      if (btn) { btn.disabled = true; btn.textContent = "需本地后端"; }
+      var btn = document.getElementById("kbLearn");
+      if (btn) { btn.disabled = true; btn.textContent = "在线只读"; }
       var status = document.getElementById("kbStatus");
-      if (status) status.textContent = "知识链接需本地运行：node emotion/server.js，再访问 ?dev=1。";
-      return;
+      if (status) { status.textContent = "在线版为只读知识库（已加载 " + (staticData() ? staticData().length : 0) + " 条已学知识）；学习新链接需本地 node emotion/server.js。"; status.className = "mode-hint"; }
     }
     loadKnowledge();
   }
